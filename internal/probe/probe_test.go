@@ -240,6 +240,43 @@ func TestProbeCompilesPublicAPI(t *testing.T) {
 	}
 }
 
+func TestProbeCompilesSQLQueueAPI(t *testing.T) {
+	t.Parallel()
+
+	var _ probe.Publisher = probeTransport{}
+	var _ probe.Publisher = (*probe.SQLQueue)(nil)
+	queue, err := probe.New(nil, probe.SQLite, probe.SQLQueueOptions{
+		TablePrefix:     "staffetta_",
+		MaxPayloadBytes: 1 << 20,
+		PollInterval:    time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var _ probe.Transport = queue
+	if _, postgresErr := probe.New(nil, probe.PostgreSQL, probe.SQLQueueOptions{}); postgresErr != nil {
+		t.Fatalf("New PostgreSQL: %v", postgresErr)
+	}
+	var tx probe.SQLQueueQuerier
+	_ = queue.In(tx)
+	_, _ = queue.FirstTime(context.Background(), tx, "worker", "key")
+	_, _ = queue.ForgetProcessed(context.Background(), time.Now())
+	_ = queue.Schema()
+	_ = queue.CreateSchema(context.Background())
+	_, _ = queue.Counts(context.Background(), "commands")
+	_, _ = queue.DeadLetters(context.Background(), "commands", 10)
+	_ = queue.ReplayDeadLetters(context.Background(), "commands", []uuid.UUID{uuid.New()})
+	_ = probe.SQLQueueCounts{Waiting: 1, Leased: 1, Delayed: 1, Dead: 1}
+	_ = probe.SQLQueueDeadLetter{
+		Time:    time.Now(),
+		Name:    "users.create",
+		Reason:  probe.ReasonAttempts,
+		Version: 1,
+		Attempt: 1,
+		ID:      uuid.New(),
+	}
+}
+
 func contains(text, marker string) bool {
 	for i := 0; i+len(marker) <= len(text); i++ {
 		if text[i:i+len(marker)] == marker {

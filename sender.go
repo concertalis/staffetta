@@ -49,15 +49,16 @@ func MessageInfoFrom(ctx context.Context) (MessageInfo, bool) {
 	return info, ok
 }
 
-// Sender encodes messages and hands them to a transport.
+// Sender encodes messages and hands them to a publisher.
 type Sender struct {
-	transport    Transport
+	transport    Publisher
 	options      EnvelopeOptions
 	capabilities Capabilities
 }
 
-// NewSender returns a sender over a transport. A nil transport is refused.
-func NewSender(t Transport, options EnvelopeOptions) (*Sender, error) {
+// NewSender returns a sender over a publisher. Every Transport is a Publisher.
+// A nil publisher is refused.
+func NewSender(t Publisher, options EnvelopeOptions) (*Sender, error) {
 	if t == nil {
 		return nil, errors.New("staffetta: nil transport")
 	}

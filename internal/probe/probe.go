@@ -496,11 +496,17 @@ func MessageInfoFrom(ctx context.Context) (MessageInfo, bool) {
 	return MessageInfo{}, false
 }
 
-// Sender sends messages to a transport.
+// Sender sends messages to a publisher.
 type Sender struct{}
 
-// NewSender returns a sender over a transport.
-func NewSender(_ Transport, _ EnvelopeOptions) (*Sender, error) {
+// Publisher is the part of a Transport that a Sender needs.
+type Publisher interface {
+	Publish(ctx context.Context, queue string, e Envelope, delay time.Duration) error
+	Capabilities() Capabilities
+}
+
+// NewSender returns a sender over a publisher.
+func NewSender(_ Publisher, _ EnvelopeOptions) (*Sender, error) {
 	return &Sender{}, nil
 }
 

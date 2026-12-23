@@ -59,6 +59,14 @@ type Capabilities struct {
 	MaxPayloadBytes int
 }
 
+// Publisher is the part of a Transport that a Sender needs. A value returned
+// by Queue.In implements it so a send can happen inside an application's
+// transaction.
+type Publisher interface {
+	Publish(ctx context.Context, queue string, e Envelope, delay time.Duration) error
+	Capabilities() Capabilities
+}
+
 // Transport is the non-generic queue boundary behind Sender and Worker.
 //
 // Every call must return soon after its context ends. A Receive that ends this
