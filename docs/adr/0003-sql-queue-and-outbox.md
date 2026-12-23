@@ -172,7 +172,8 @@ func (q *Queue) ReplayDeadLetters(ctx context.Context, queue string, ids []uuid.
 `MaxPayloadBytes` or `PollInterval`, and a `TablePrefix` that breaks the
 grammar below. `MaxPayloadBytes` defaults to 1 MiB (one byte over the limit is
 refused) and `PollInterval` defaults to 20 ms. `Close` stops the queue, not
-the database; after it every call returns `staffetta.ErrClosed`.
+the database; after it every database operation and `In(tx).Publish` returns
+`staffetta.ErrClosed`, while `Schema` and `Capabilities` still answer.
 
 `Schema` returns the DDL statements for the application's own migrations, in
 order. `CreateSchema` runs the same statements and is safe to run many times
@@ -283,6 +284,9 @@ claim index. Lease calls (`Ack`, `Extend`, `Retry`, `DeadLetter`) look up
   context, timestamp or envelope fields) is dead-lettered by the claim with
   `invalid_envelope`, its attempt is not counted, and the claim looks for the
   next ready message. It never blocks the queue or retries forever.
+  `DeadLetters` omits a damaged dead letter whose stored ID is not a UUID or
+  whose reason is not one of the fixed reasons, because it cannot be named as
+  a `DeadLetter`; `Counts` still counts it as dead.
 - `Close` wakes waiting receivers, is safe to call twice, and starts no
   background work.
 

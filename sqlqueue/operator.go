@@ -67,11 +67,13 @@ func (q *Queue) DeadLetters(ctx context.Context, queue string, limit int) ([]Dea
 		}
 		id, err := uuid.Parse(idText)
 		if err != nil {
-			return nil, errors.New("sqlqueue: stored dead letter is damaged")
+			// A damaged row whose ID is not a UUID cannot be named as a
+			// DeadLetter; Counts still includes it as dead.
+			continue
 		}
 		reason := staffetta.Reason(reasonText)
 		if !validReason(reason) {
-			return nil, errors.New("sqlqueue: stored dead letter is damaged")
+			continue
 		}
 		letters = append(letters, DeadLetter{
 			ID:      id,

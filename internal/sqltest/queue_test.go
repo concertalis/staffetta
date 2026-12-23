@@ -772,6 +772,20 @@ func TestDamagedRowIsDeadLetteredAndDoesNotBlock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("insert damaged row: %v", err)
 		}
+		_, err = db.ExecContext(
+			context.Background(),
+			rebindQuery(dialect, insert),
+			queueName,
+			"not-a-uuid",
+			damagedID.String(),
+			damagedID.String(),
+			[]byte("null"),
+			[]byte("null"),
+			[]byte("{}"),
+		)
+		if err != nil {
+			t.Fatalf("insert damaged row with invalid ID: %v", err)
+		}
 		validID := uuid.New()
 		if publishErr := queue.Publish(context.Background(), queueName, testEnvelope(validID, "{}"), 0); publishErr != nil {
 			t.Fatalf("Publish valid message: %v", publishErr)
@@ -786,8 +800,8 @@ func TestDamagedRowIsDeadLetteredAndDoesNotBlock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Counts: %v", err)
 		}
-		if counts != (sqlqueue.Counts{Dead: 1}) {
-			t.Errorf("Counts = %+v, want one dead letter", counts)
+		if counts != (sqlqueue.Counts{Dead: 2}) {
+			t.Errorf("Counts = %+v, want two dead letters", counts)
 		}
 		letters, err := queue.DeadLetters(context.Background(), queueName, 10)
 		if err != nil {

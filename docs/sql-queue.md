@@ -38,8 +38,9 @@ Applications that run their own migrations can call `Schema()` and execute the
 returned statements in order.
 
 `Queue.Close()` stops the queue and wakes waiting receivers. It does not close
-the application's database. Every later queue call returns
-`staffetta.ErrClosed`.
+the application's database. Every later database operation and
+`In(tx).Publish` returns `staffetta.ErrClosed`; `Schema` and `Capabilities`
+still answer.
 
 The tables are `<prefix>messages` with primary key `(queue, id)` and
 `<prefix>processed` with primary key `(consumer, key)`, plus a partial claim
@@ -168,7 +169,10 @@ token. An old or expired token returns `staffetta.ErrLeaseLost` and changes
 nothing. A stored row that cannot be read back (damaged UUIDs, JSON headers,
 trace context or envelope fields) is dead-lettered by the claim with
 `invalid_envelope`, its attempt is not counted, and the claim moves on to the
-next ready message. It never blocks the queue or retries forever.
+next ready message. It never blocks the queue or retries forever. `DeadLetters`
+omits a damaged dead letter whose stored ID is not a UUID or whose reason is not
+fixed, because it cannot be named as a dead letter; `Counts` still counts it as
+dead.
 
 `Queue` is a `staffetta.Transport`:
 
