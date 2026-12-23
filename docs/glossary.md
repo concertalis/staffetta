@@ -37,6 +37,30 @@ IDs, creation time, attempt, content type, trace context, headers and payload.
 It checks its fields before decoding and hides payload and header values in
 formatting and logs.
 
+## Outbox
+
+The application's own messages table. Sending inside the application's
+transaction with `Queue.In(tx)` saves the application's rows and the message
+together on commit, or leaves both when the transaction rolls back. A separate
+relay only makes sense for sending to another broker, and none exists yet.
+
+## Processed key
+
+A `(consumer, key)` row recorded by `sqlqueue.FirstTime` in the same
+transaction as a handler's changes. `true` means this transaction inserted it;
+`false` means another transaction has committed it, so the handler skips the
+work. If the handler's transaction rolls back, the key is not recorded. It
+protects changes in the same database only, not side effects outside it.
+
+## SQL queue
+
+The unreleased `github.com/concertalis/staffetta/sqlqueue` package: a durable
+`Transport` and transactional outbox stored in the application's SQLite or
+PostgreSQL database, imported without a driver or Persistence. The database
+clock decides delays and leases; receivers poll at `PollInterval`; PostgreSQL
+claims skip locked rows with `FOR UPDATE SKIP LOCKED`. It is not in a release
+yet.
+
 ## Lease
 
 A delivery's time-limited claim on a message. While a lease is valid no other

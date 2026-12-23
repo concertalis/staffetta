@@ -6,6 +6,7 @@ repo_url = "https://github.com/concertalis/staffetta"
 repo_name = "concertalis/staffetta"
 nav = [
   { "Home" = "index.md" },
+  { "SQL queue" = "sql-queue.md" },
   { "Glossary" = "glossary.md" },
   { "ADRs" = [
     { "0001 Public contract" = "adr/0001-public-contract.md" },

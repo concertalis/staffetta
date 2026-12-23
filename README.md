@@ -5,10 +5,12 @@ queues, an in-memory transport and a worker that can export its message graph.
 
 **Documentation:** <https://concertalis.github.io/staffetta/>
 
-> **Status: v0.1.0.** Typed contracts, queues, sending, the memory transport,
-> `Bus.Process`, version upcasters, the worker, descriptors and the transport
-> conformance suite work today. There is no durable transport, SQL transport,
-> outbox, inbox, broker adapter or CLI program yet.
+> **Status: v0.1.0 released; `sqlqueue` unreleased.** Typed contracts, queues,
+> sending, the memory transport, `Bus.Process`, version upcasters, the worker,
+> descriptors and the transport conformance suite are in v0.1.0. On `master`
+> after v0.1.0, the unreleased `sqlqueue` package adds a durable SQL queue, a
+> transactional outbox and processed keys for SQLite and PostgreSQL. It is not
+> in the v0.1.0 release yet. There is no broker adapter, relay or CLI program.
 >
 > Until v1.0.0 a minor version may change the API. The
 > [changelog](CHANGELOG.md) records every change.
@@ -19,7 +21,9 @@ queues, an in-memory transport and a worker that can export its message graph.
 go get github.com/concertalis/staffetta@v0.1.0
 ```
 
-Requires Go 1.27 or later. Every package imports only the standard library.
+Requires Go 1.27 or later. The root module and every published package import
+only the standard library; the test-only module `internal/sqltest` has driver
+dependencies.
 
 ## Quick start
 
@@ -71,9 +75,12 @@ return w.Run(ctx)
 ## Limits to know
 
 - **A message can run more than once**, so handlers must be safe to repeat.
-- **Nothing recognises duplicates yet** for a handler.
-- **The memory transport loses everything when the process stops**, so v0.1.0
-  has **no durable transport**.
+- **The memory transport loses everything when the process stops.** The
+  unreleased `sqlqueue` package stores messages in the application's SQLite or
+  PostgreSQL database.
+- **`sqlqueue.FirstTime` records processed keys** in that same database, so a
+  repeated delivery can skip a handler's changes. Side effects outside that
+  database can still happen twice.
 - `Bus.Publish` is local and stores nothing: if the process stops, the event
   is lost.
 - **Exactly-once delivery is never promised.**
@@ -88,10 +95,10 @@ return w.Run(ctx)
   and returns its result. `Bus.Publish` calls subscribers in order and joins
   failures. Both stay local for queued contracts.
 - **Sending and message identity.** `Sender.Send` and `SendEvent` encode and
-  publish a queued contract. `Receipt` carries only the envelope ID.
-  `SendOptions` has headers, trace context and a delay. `MessageInfoFrom`
-  returns the message identity; a send inside a handler keeps correlation and
-  sets causation.
+  publish a queued contract through a `Publisher` (every `Transport` is one).
+  `Receipt` carries only the envelope ID. `SendOptions` has headers, trace
+  context and a delay. `MessageInfoFrom` returns the message identity; a send
+  inside a handler keeps correlation and sets causation.
 - **Envelopes and processing.** `Envelope` has bounded payloads and JSON depth
   with the JSON v2 codec. `Bus.Process` decodes an envelope and runs its
   handler or all subscribers, with distinct `ErrInvalidEnvelope`, `ErrDecode`,
@@ -105,6 +112,13 @@ return w.Run(ctx)
 - **Conformance.** The importable `conformance` package runs the transport
   contract against any adapter, respects adapter capabilities and works with a
   synctest or real clock.
+- **SQL queue and outbox (unreleased after v0.1.0).** `sqlqueue` provides a
+  durable `Transport` and transactional outbox in the application's own SQLite
+  or PostgreSQL database, plus `FirstTime` processed keys, `ForgetProcessed`,
+  counts, dead letters and explicit dead-letter replay. `Queue.In(tx)` sends
+  inside a `sql.Tx` or `persistence.Tx`; the database clock decides delays and
+  leases; PostgreSQL claims use `FOR UPDATE SKIP LOCKED`. See
+  [docs/sql-queue.md](docs/sql-queue.md).
 - **Worker.** `worker.New` and `Worker.Run` share handler slots across queues,
   renew leases, retry with capped jittered backoff, dead-letter permanent and
   poison failures, isolate panics and `runtime.Goexit`, and drain on shutdown.
@@ -120,18 +134,24 @@ Checked runnable examples live beside the packages they show: `example_test.go`
 for dispatch, publish, sending, `Permanent`, `MessageInfoFrom` and
 `Bus.Process`; `worker/example_test.go` for running a worker, a retry and a
 dead-letter replay; `memory/example_test.go` for listing, counting and
-replaying dead letters; and `descriptor/example_test.go` for descriptor
-export. `go test ./...` runs them.
+replaying dead letters; `descriptor/example_test.go` for descriptor export;
+and `internal/sqltest/example_test.go` for sending in a transaction and
+`FirstTime` (that module is test-only and needs a driver). `go test ./...` runs
+them; `xdrun test` also runs the SQL test module.
 
 The public contract and the transport and worker decisions are in
 [ADR 0001](docs/adr/0001-public-contract.md) and
-[ADR 0002](docs/adr/0002-transport-and-worker.md).
+[ADR 0002](docs/adr/0002-transport-and-worker.md). The proposed SQL queue and
+outbox design is in [ADR 0003](docs/adr/0003-sql-queue-and-outbox.md) and
+[docs/sql-queue.md](docs/sql-queue.md).
 
 ## What it does not do
 
-- No durable or SQL transport, outbox or inbox, broker adapters, queue pause,
-  ordering keys, CLI program or commands, or framework integration.
-- No duplicate recognition for a handler yet.
+- No published release includes `sqlqueue`; no broker adapters, relay to
+  another broker, `LISTEN/NOTIFY`, queue pause, ordering keys, CLI program or
+  commands, or framework integration.
+- No exactly-once delivery: processed keys protect only changes in the same
+  database, and side effects outside it can repeat.
 - Descriptors record what a registration or worker configuration declared.
   They do not prove that a function publishes or handles a message, or that a
   worker runs.

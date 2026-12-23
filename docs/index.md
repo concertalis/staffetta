@@ -3,10 +3,12 @@
 Typed commands, queries and events with explicit contracts, bounded envelopes,
 queues, an in-memory transport and a worker that can export its message graph.
 
-> **Status: v0.1.0.** Typed contracts, queues, sending, the memory transport,
-> `Bus.Process`, version upcasters, the worker, descriptors and the transport
-> conformance suite work today. There is no durable transport, SQL transport,
-> outbox, inbox, broker adapter or CLI program yet.
+> **Status: v0.1.0 released; `sqlqueue` unreleased.** Typed contracts, queues,
+> sending, the memory transport, `Bus.Process`, version upcasters, the worker,
+> descriptors and the transport conformance suite are in v0.1.0. On `master`
+> after v0.1.0, the unreleased `sqlqueue` package adds a durable SQL queue, a
+> transactional outbox and processed keys for SQLite and PostgreSQL. It is not
+> in the v0.1.0 release yet. There is no broker adapter, relay or CLI program.
 >
 > Until v1.0.0 a minor version may change the API. The
 > [changelog](https://github.com/concertalis/staffetta/blob/master/CHANGELOG.md)
@@ -20,14 +22,19 @@ go get github.com/concertalis/staffetta@v0.1.0
 
 The accepted public API is in [ADR 0001](adr/0001-public-contract.md); queues,
 transports, the worker and consumer edges are in
-[ADR 0002](adr/0002-transport-and-worker.md).
+[ADR 0002](adr/0002-transport-and-worker.md). The proposed SQL queue and
+outbox design is in [ADR 0003](adr/0003-sql-queue-and-outbox.md) and the
+[SQL queue guide](sql-queue.md).
 
 ## Limits to know
 
 - **A message can run more than once**, so handlers must be safe to repeat.
-- **Nothing recognises duplicates yet** for a handler.
-- **The memory transport loses everything when the process stops**, so v0.1.0
-  has **no durable transport**.
+- **The memory transport loses everything when the process stops.** The
+  unreleased `sqlqueue` package stores messages in the application's SQLite or
+  PostgreSQL database.
+- **`sqlqueue.FirstTime` records processed keys** in that same database, so a
+  repeated delivery can skip a handler's changes. Side effects outside that
+  database can still happen twice.
 - `Bus.Publish` is local and stores nothing.
 - **Exactly-once delivery is never promised.**
 
@@ -103,6 +110,13 @@ return w.Run(ctx)
 - **Conformance.** The importable `conformance` package runs the transport
   contract against any adapter, respects adapter capabilities and works with a
   synctest or real clock.
+- **SQL queue and outbox (unreleased after v0.1.0).** `sqlqueue` provides a
+  durable `Transport` and transactional outbox in the application's own SQLite
+  or PostgreSQL database, plus `FirstTime` processed keys, `ForgetProcessed`,
+  counts, dead letters and explicit dead-letter replay. `Queue.In(tx)` sends
+  inside a `sql.Tx` or `persistence.Tx`; the database clock decides delays and
+  leases; PostgreSQL claims use `FOR UPDATE SKIP LOCKED`. See
+  [the SQL queue guide](sql-queue.md).
 - **Worker.** `worker.New` and `Worker.Run` share handler slots across queues,
   renew leases, retry with capped jittered backoff, dead-letter permanent and
   poison failures, isolate panics and `runtime.Goexit`, and drain on shutdown.
@@ -114,14 +128,17 @@ return w.Run(ctx)
   `consumes` edges. Worker and queue names appear only in consume evidence.
 
 Checked runnable examples live in `example_test.go`, `worker/example_test.go`,
-`memory/example_test.go` and `descriptor/example_test.go`; `go test ./...`
-runs them.
+`memory/example_test.go`, `descriptor/example_test.go` and
+`internal/sqltest/example_test.go` (test-only, needs a driver); `go test ./...`
+runs them and `xdrun test` also runs the SQL test module.
 
 ## What it does not do
 
-- No durable or SQL transport, outbox or inbox, broker adapters, queue pause,
-  ordering keys, CLI program or commands, or framework integration.
-- No duplicate recognition for a handler yet.
+- No published release includes `sqlqueue`; no broker adapters, relay to
+  another broker, `LISTEN/NOTIFY`, queue pause, ordering keys, CLI program or
+  commands, or framework integration.
+- No exactly-once delivery: processed keys protect only changes in the same
+  database, and side effects outside it can repeat.
 - Building descriptors runs no handler and no publisher. A declared edge does
   not prove that a function really publishes or handles the message, and a
   `consumes` edge does not prove that a worker runs.
