@@ -106,9 +106,10 @@ func CloseAtEnd(t *testing.T, db *sql.DB) {
 // conformance factory own both without exposing the database to the suite.
 type ClosingTransport struct {
 	staffetta.Transport
-	db   *sql.DB
-	err  error
-	once sync.Once
+	db    *sql.DB
+	err   error
+	once  sync.Once
+	inUse int
 }
 
 // WrapTransport returns a transport whose Close also closes db.
@@ -120,10 +121,17 @@ func WrapTransport(transport staffetta.Transport, db *sql.DB) *ClosingTransport 
 func (c *ClosingTransport) Close() error {
 	c.once.Do(func() {
 		transportErr := c.Transport.Close()
+		c.inUse = c.db.Stats().InUse
 		dbErr := c.db.Close()
 		c.err = errors.Join(transportErr, dbErr)
 	})
 	return c.err
+}
+
+// InUseAtClose returns the number of database connections in use when Close
+// ran.
+func (c *ClosingTransport) InUseAtClose() int {
+	return c.inUse
 }
 
 // Pinger checks that db answers a simple query. It is used by the helper test.

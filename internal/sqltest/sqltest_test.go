@@ -64,6 +64,9 @@ func TestWrapTransportClosesDatabase(t *testing.T) {
 	if transport.closes != 1 {
 		t.Errorf("transport Close calls = %d, want 1", transport.closes)
 	}
+	if inUse := wrapped.InUseAtClose(); inUse != 0 {
+		t.Errorf("InUseAtClose = %d, want 0", inUse)
+	}
 	if err := Pinger(t.Context(), db); err == nil {
 		t.Error("database still answers after its pool was closed")
 	}
