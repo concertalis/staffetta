@@ -181,7 +181,7 @@ or an invalid prefix. SQLite relies on `IF NOT EXISTS` and its write lock;
 PostgreSQL takes a transaction advisory lock before creating the tables.
 
 `DeadLetters` requires a positive `limit` and returns at most that many dead
-letters, newest dead-letter time first then ID. `ReplayDeadLetters` refuses an
+letters, earliest dead-letter time first then ID. `ReplayDeadLetters` refuses an
 empty list or a duplicate ID, and changes nothing when any named ID is not a
 dead letter on that queue. `Counts` reports waiting, leased, delayed and dead
 messages from the database clock.
