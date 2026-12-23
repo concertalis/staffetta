@@ -18,22 +18,25 @@ task "default" means "Show available project automation":
 task "format" means "Format Go source files":
 	run "gofmt -w ."
 
-task "vet" means "Run Go static analysis":
-	run "go vet ./..."
+task "vet" means "Run Go static analysis in all modules":
+	run ".drun/scripts/modules.sh vet"
 
-task "lint" means "Check formatting and lint Go source":
-	run "test -z \"$(gofmt -l .)\""
-	run "golangci-lint run ./..."
+task "lint" means "Check formatting and lint Go source in all modules":
+	run ".drun/scripts/modules.sh lint"
 
-task "test" means "Run the Go test suite":
-	run "go test ./..."
+task "test" means "Run the Go test suite in all modules":
+	run ".drun/scripts/modules.sh test"
 
-task "build" means "Build all Go packages":
-	run "go build ./..."
+task "test:postgres" means "Run PostgreSQL tests against a temporary container":
+	requires tools:
+		docker
+	run ".drun/scripts/test-postgres.sh"
 
-task "security" means "Run vulnerability and source security checks":
-	run "govulncheck ./..."
-	run "gosec -severity high -confidence medium ./..."
+task "build" means "Build all Go packages in all modules":
+	run ".drun/scripts/modules.sh build"
+
+task "security" means "Run vulnerability and source security checks in all modules":
+	run ".drun/scripts/modules.sh security"
 
 task "docs" means "Serve documentation with live reload":
 	run "uv run zensical serve" attached

@@ -147,3 +147,17 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
       - name: Verify
         run: xdrun ci
+
+  # The SQL queue tests run against a real PostgreSQL. The script starts and
+  # removes its own temporary container on the loopback interface.
+  verify-postgres:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify against PostgreSQL
+        run: .drun/scripts/test-postgres.sh -race
