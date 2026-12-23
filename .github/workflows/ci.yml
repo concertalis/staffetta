@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    # Branches only: a path filter does not apply to a tag, so without this a
+    # release tag would start a second matrix.
+    branches: ['**']
+    # Only a change that can alter a Go result starts the matrix. Markdown,
+    # docs, workflows and licence files cannot, and a release tag points at a
+    # commit that already passed here.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/**'
+      - 'LICENSE'
+      - 'zensical.toml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/**'
+      - 'LICENSE'
+      - 'zensical.toml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  workflow_dispatch:
+
+# A newer commit supersedes the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # A self-hosted runner can inherit GOROOT from the shell that started it.
+  GOROOT: ""
+  GOLANGCI_LINT_VERSION: v2.15.0
+  GOSEC_VERSION: v2.30.0
+  GOVULNCHECK_VERSION: v1.9.0
+
+jobs:
+  # Queue macOS on the organization's own Mac whenever it is online, even when
+  # it is busy: waiting for it beats waiting for a hosted macOS runner. A fork
+  # pull request gets no secrets, so it uses a GitHub runner.
+  pick-macos:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          online=0
+          if [ -n "$GH_TOKEN" ]; then
+            online=$(gh api "orgs/$ORG/actions/runners?per_page=100" --jq '[.runners[]
+              | select(.status == "online")
+              | select([.labels[].name] | contains(["self-hosted", "macOS", "ARM64"]))] | length') || online=0
+          fi
+          if [ "$online" -gt 0 ]; then
+            runner='["self-hosted", "macOS", "ARM64"]'
+          else
+            runner='"macos-latest"'
+          fi
+          echo "macOS jobs run on $runner"
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: pick-macos
+    # One job per runner so a platform-specific problem surfaces as its own
+    # result. macos-latest is arm64 and ubuntu-latest is amd64, so the matrix
+    # covers both architectures where they are supported.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.pick-macos.outputs.runner) || matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # The self-hosted Mac belongs to someone. Keep installed tools and the
+      # golangci-lint lock in the job's own directory, away from its owner's.
+      - name: Isolate the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/go-bin"
+          echo "GOBIN=$RUNNER_TEMP/go-bin" >> "$GITHUB_ENV"
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/go-bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@v6
+        with:
+          # go.mod declares go 1.27, so setup-go resolves the latest 1.27 patch.
+          go-version-file: go.mod
+          # Caching on the self-hosted runner would upload its owner's files.
+          cache: ${{ runner.environment == 'github-hosted' }}
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          enable-cache: ${{ runner.environment == 'github-hosted' }}
+      - name: Set up xdrun
+        uses: phillarmonic/setup-drun@v2
+        with:
+          version: v2
+      # The action fetches the prebuilt binary for this platform and caches
+      # it, skipping a compile of golangci-lint and its dependency tree.
+      # install-only leaves the run itself to xdrun, so this step matches a
+      # laptop. verify pulls a remote schema, which this step does not need.
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          install-mode: binary
+          install-only: true
+          skip-cache: ${{ runner.environment != 'github-hosted' }}
+          verify: false
+      - name: Cache Go build data
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      # gosec publishes release tarballs but no setup action, and govulncheck
+      # publishes no release assets at all, so both compile from source under a
+      # pin. The module cache makes that a cost only when a pin moves.
+      - name: Cache Go-installed tools
+        id: tools
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@v6
+        with:
+          path: ~/go/bin
+          key: go-tools-${{ runner.os }}-${{ env.GOSEC_VERSION }}-${{ env.GOVULNCHECK_VERSION }}
+      - name: Install Go-installed tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@${{ env.GOSEC_VERSION }}
+          go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
+      - name: Verify
+        run: xdrun ci

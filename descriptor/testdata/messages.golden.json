@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "revision": "33fd4426a8bfaca719f361cfc31ea54d679b55f6ca356bad0cd88ac6e4611790",
+  "nodes": [
+    {
+      "id": "dto:descriptor_test.user",
+      "kind": "DTO",
+      "name": "descriptor_test.user",
+      "schema_version": 1,
+      "source_span": {
+        "file": "",
+        "start_line": 0,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "dto:descriptor_test.userID",
+      "kind": "DTO",
+      "name": "descriptor_test.userID",
+      "schema_version": 1,
+      "source_span": {
+        "file": "",
+        "start_line": 0,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "event:users.changed",
+      "kind": "event",
+      "name": "users.changed",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/users/bus.go",
+        "start_line": 20,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "handler:anonymous/users.get/1",
+      "kind": "handler",
+      "name": "anonymous/users.get/1",
+      "schema_version": 1,
+      "source_span": {
+        "file": "",
+        "start_line": 0,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "handler:example.com/app/users.Create",
+      "kind": "handler",
+      "name": "example.com/app/users.Create",
+      "schema_version": 1,
+      "source_span": {
+        "file": "",
+        "start_line": 0,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "handler:example.com/app/users.OnUserChangedA",
+      "kind": "handler",
+      "name": "example.com/app/users.OnUserChangedA",
+      "schema_version": 1,
+      "source_span": {
+        "file": "",
+        "start_line": 0,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "handler:example.com/app/users.OnUserChangedB",
+      "kind": "handler",
+      "name": "example.com/app/users.OnUserChangedB",
+      "schema_version": 1,
+      "source_span": {
+        "file": "",
+        "start_line": 0,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "message:orders.cancel",
+      "kind": "message",
+      "name": "orders.cancel",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/orders/bus.go",
+        "start_line": 7,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "message:users.create",
+      "kind": "message",
+      "name": "users.create",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/users/bus.go",
+        "start_line": 12,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "message:users.get",
+      "kind": "message",
+      "name": "users.get",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/users/bus.go",
+        "start_line": 16,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    },
+    {
+      "id": "symbol:example.com/app/users.Publish",
+      "kind": "symbol",
+      "name": "example.com/app/users.Publish",
+      "schema_version": 1,
+      "source_span": {
+        "file": "",
+        "start_line": 0,
+        "start_column": 0,
+        "end_line": 0,
+        "end_column": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "event:users.changed",
+      "kind": "accepts",
+      "to": "dto:descriptor_test.user",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:20 registers users.changed v2"
+    },
+    {
+      "from": "event:users.changed",
+      "kind": "handles",
+      "to": "handler:example.com/app/users.OnUserChangedA",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:20 registers users.changed v2"
+    },
+    {
+      "from": "event:users.changed",
+      "kind": "handles",
+      "to": "handler:example.com/app/users.OnUserChangedB",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:24 registers users.changed v2"
+    },
+    {
+      "from": "handler:example.com/app/users.Create",
+      "kind": "consumes",
+      "to": "message:users.create",
+      "confidence": "declared",
+      "evidence": "worker mail reads queue commands for users.create v1"
+    },
+    {
+      "from": "handler:example.com/app/users.OnUserChangedA",
+      "kind": "consumes",
+      "to": "event:users.changed",
+      "confidence": "declared",
+      "evidence": "worker mail reads queue events for users.changed v2"
+    },
+    {
+      "from": "handler:example.com/app/users.OnUserChangedB",
+      "kind": "consumes",
+      "to": "event:users.changed",
+      "confidence": "declared",
+      "evidence": "worker mail reads queue events for users.changed v2"
+    },
+    {
+      "from": "message:orders.cancel",
+      "kind": "accepts",
+      "to": "dto:descriptor_test.user",
+      "confidence": "declared",
+      "evidence": "internal/orders/bus.go:7 registers orders.cancel v1"
+    },
+    {
+      "from": "message:orders.cancel",
+      "kind": "returns",
+      "to": "dto:descriptor_test.userID",
+      "confidence": "declared",
+      "evidence": "internal/orders/bus.go:7 registers orders.cancel v1"
+    },
+    {
+      "from": "message:users.create",
+      "kind": "accepts",
+      "to": "dto:descriptor_test.user",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:12 registers users.create v1"
+    },
+    {
+      "from": "message:users.create",
+      "kind": "handles",
+      "to": "handler:example.com/app/users.Create",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:12 registers users.create v1"
+    },
+    {
+      "from": "message:users.create",
+      "kind": "returns",
+      "to": "dto:descriptor_test.userID",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:12 registers users.create v1"
+    },
+    {
+      "from": "message:users.get",
+      "kind": "accepts",
+      "to": "dto:descriptor_test.user",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:16 registers users.get v1"
+    },
+    {
+      "from": "message:users.get",
+      "kind": "handles",
+      "to": "handler:anonymous/users.get/1",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:16 registers users.get v1"
+    },
+    {
+      "from": "message:users.get",
+      "kind": "returns",
+      "to": "dto:descriptor_test.userID",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:16 registers users.get v1"
+    },
+    {
+      "from": "symbol:example.com/app/users.Publish",
+      "kind": "publishes",
+      "to": "event:users.changed",
+      "confidence": "declared",
+      "evidence": "internal/users/bus.go:28 registers users.changed v2"
+    }
+  ]
+}
+

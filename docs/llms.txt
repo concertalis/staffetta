@@ -1,0 +1,28 @@
+# Staffetta
+
+> Staffetta is a Go library for typed commands, queries and events with explicit contracts, bounded envelopes, queues, an in-memory transport and a worker that exports consumer edges. Version v0.1.0 is released. SQL, outbox/inbox, brokers, durable transports and any CLI program are not implemented yet.
+
+Source and full docs: https://github.com/concertalis/staffetta
+
+Install: `go get github.com/concertalis/staffetta@v0.1.0` with Go 1.27 or later. Until v1.0.0 a minor version may change the API; the changelog records every change.
+
+## Use
+
+Import `github.com/concertalis/staffetta`. Build a `Command[M, R]`, `Query[M, R]` or `Event[M]` contract, optionally give it a queue with `OnQueue`, register handlers or subscribers on a `Builder`, and call `Build` to get an immutable `Bus`. `Dispatch` and `Publish` stay local. `NewSender` sends queued contracts to a `Transport`; `memory.New` is the process-local adapter and the `conformance` package tests other adapters. `Bus.Process` decodes and runs an envelope, `Builder.Upcast` chains version converters, and `worker.New`/`Worker.Run` provide lease renewal, retries, dead letters and graceful shutdown. `descriptor.Export` accepts messages and workers and emits declared `handles`, `accepts`, `returns`, `publishes` and `consumes` edges. Runnable examples live in the package `example_test.go` files and run with `go test ./...`.
+
+A message can run more than once, so handlers must be safe to repeat. Nothing yet recognises duplicates for a handler. With the memory transport everything is lost when the process stops, so v0.1.0 has no durable transport. `Publish` is local and stores nothing. Exactly-once delivery is never promised.
+
+Run checks with `go test ./...` and `xdrun ci`.
+
+## Know what it does not do
+
+- No durable or SQL transport, outbox/inbox, broker adapters, queue pause, ordering key or CLI program or commands.
+- No duplicate recognition for handlers yet.
+- A declared edge records what a registration or worker configuration wrote down; it does not prove that a function publishes or handles the message, or that a worker runs.
+
+## Docs
+
+- [Home](https://concertalis.github.io/staffetta/): documentation home.
+- [Public contract ADR](https://concertalis.github.io/staffetta/adr/0001-public-contract/): accepted API and the decisions behind it.
+- [Transport and worker ADR](https://concertalis.github.io/staffetta/adr/0002-transport-and-worker/): queues, transport, worker and consumer edges.
+- [Glossary](https://concertalis.github.io/staffetta/glossary/): terms used by the project.

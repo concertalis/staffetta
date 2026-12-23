@@ -1,0 +1,28 @@
+# Generated output and dependency state
+.venv/
+bin/
+dist/
+site/
+graphify-out/
+go.sum
+uv.lock
+
+# Editor and agent metadata
+.idea/
+.vscode/
+.agents/
+.codex/
+.claude/
+.cursor/
+.github/skills/
+.github/copilot-instructions.md
+repertoire.yaml
+.repertoire.yaml
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+
+# Generic or copied documentation assets
+docs/markdown.md
+docs/stylesheets/shiki.css
+docs/javascripts/shiki.mjs
