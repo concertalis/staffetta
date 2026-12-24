@@ -215,12 +215,12 @@ Messages have these columns:
 | `queue` | `TEXT` | `TEXT` | Queue name |
 | `id` | `TEXT` | `TEXT` | Envelope ID, UUID text |
 | `name` | `TEXT` | `TEXT` | Message name |
-| `version` | `INTEGER` | `INTEGER` | Message version |
+| `version` | `INTEGER` | `BIGINT` | Message version |
 | `correlation_id` | `TEXT` | `TEXT` | Correlation UUID text |
 | `causation_id` | `TEXT` | `TEXT` | Causation UUID text |
 | `content_type` | `TEXT` | `TEXT` | Content type |
 | `created_at_us` | `INTEGER` | `BIGINT` | Envelope creation time |
-| `attempt` | `INTEGER` | `INTEGER` | Deliveries counted so far |
+| `attempt` | `INTEGER` | `BIGINT` | Deliveries counted so far |
 | `visible_at_us` | `INTEGER` | `BIGINT` | When it is claimable next; for a lease, when it ends |
 | `lease_token` | `TEXT` | `TEXT` | Current lease token, empty if none |
 | `dead_reason` | `TEXT` | `TEXT` | Fixed dead-letter reason, empty if not dead |
@@ -243,6 +243,10 @@ claim index. Lease calls (`Ack`, `Extend`, `Retry`, `DeadLetter`) look up
 
 - Validate the context, options, queue name, envelope, payload size and delay
   before any SQL, so a refused message never breaks a PostgreSQL transaction.
+- PostgreSQL cannot store a zero byte or invalid UTF-8 as text, and the failed
+  statement would end the application's transaction. The queue name, content
+  type, consumer and key are refused for either, and headers and trace context
+  for invalid UTF-8, on both databases.
 - A repeated ID returns `staffetta.ErrDuplicateMessage`. The insert uses
   `ON CONFLICT (queue, id) DO NOTHING`; in PostgreSQL the transaction remains
   usable afterwards.
@@ -280,13 +284,22 @@ claim index. Lease calls (`Ack`, `Extend`, `Retry`, `DeadLetter`) look up
 - A ready message is normally returned in less than 50 ms. While another
   SQLite transaction is writing, that is not possible because SQLite has one
   writer. Applications should keep write transactions short.
+- PostgreSQL claims name their isolation level, `READ COMMITTED`, because
+  `SKIP LOCKED` returns conflict errors when the database defaults to a stricter
+  one. `Publish` outside a transaction and the lease calls are single
+  statements; after a serialization failure (`40001`), which changes nothing,
+  they run once more at `READ COMMITTED`.
 - A stored row that cannot be read back (damaged UUIDs, headers, trace
-  context, timestamp or envelope fields) is dead-lettered by the claim with
-  `invalid_envelope`, its attempt is not counted, and the claim looks for the
-  next ready message. It never blocks the queue or retries forever.
-  `DeadLetters` omits a damaged dead letter whose stored ID is not a UUID or
+  context or envelope fields, or a value of the wrong type, which SQLite
+  accepts in any column) is dead-lettered with `invalid_envelope` and its
+  attempt is not counted. Each damaged row is committed in its own claim
+  transaction, so it leaves the queue even when no valid message follows, and
+  `Receive` looks again at once. It never blocks the queue or retries forever.
+- `DeadLetters` omits a damaged dead letter whose stored ID is not a UUID or
   whose reason is not one of the fixed reasons, because it cannot be named as
-  a `DeadLetter`; `Counts` still counts it as dead.
+  a `DeadLetter`. Omitted rows do not use up the limit, and `Counts` still
+  counts them as dead. Another value that cannot be read is listed as zero or
+  empty.
 - `Close` wakes waiting receivers, is safe to call twice, and starts no
   background work.
 
@@ -295,6 +308,8 @@ claim index. Lease calls (`Ack`, `Extend`, `Retry`, `DeadLetter`) look up
 - A handler calls `FirstTime` inside the same transaction as its own changes.
   If that transaction rolls back, the key is not recorded and the next
   delivery runs again.
+- `FirstTime` refuses a `*sql.DB`. The key would stay when the handler fails, so
+  the retry would skip work that never happened.
 - `FirstTime` inserts `(consumer, key)` with `ON CONFLICT DO NOTHING` using the
   database clock. `true` means this transaction inserted the key. `false`
   means another transaction has committed the key. While another transaction
@@ -333,7 +348,8 @@ in payloads and headers and check that it appears in no error or rendering.
 | The same with `Serializable` | 1 runs, 7 skip | 1 runs, 7 get a conflict error (`40001`) |
 | 8 processes run `CREATE TABLE IF NOT EXISTS` at once | Works | Without a lock, 54 of 80 failed with `23505`; `CreateSchema` holds a transaction advisory lock and passes |
 | The pool has one connection and a transaction holds it | `Receive` stops on time when waiting for the connection with the caller's context | The same |
-| A damaged stored row | Dead-lettered as `invalid_envelope`; the next ready message is delivered | The same |
+| A damaged stored row | Dead-lettered as `invalid_envelope`, also when it is the only message; the next ready message is delivered | The same |
+| 8 receivers, 400 messages, the database defaults to `REPEATABLE READ` or `SERIALIZABLE` | Does not apply | No errors; a claim that kept the default had 123 and 2,545 conflict errors |
 | Two transactions send or receive with the database clock and a wrong application clock | Leases and delays follow the database | The same |
 | 2,000 messages, 8 receivers | No duplicates, no errors, about 0.5 s in the prototype | The same |
 

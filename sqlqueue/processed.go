@@ -2,6 +2,7 @@ package sqlqueue
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -10,7 +11,8 @@ import (
 // FirstTime records key for consumer inside tx. It returns true when this
 // transaction inserted the key, and false when a committed transaction
 // already recorded it. Call it in the same transaction as the handler's own
-// changes so a rollback removes the key too.
+// changes so a rollback removes the key too. A *sql.DB is refused: it would
+// keep the key when the handler fails, and the retry would skip the work.
 func (q *Queue) FirstTime(ctx context.Context, tx Querier, consumer, key string) (bool, error) {
 	if err := q.checkCall(ctx); err != nil {
 		return false, err
@@ -18,8 +20,14 @@ func (q *Queue) FirstTime(ctx context.Context, tx Querier, consumer, key string)
 	if isNilValue(tx) {
 		return false, errors.New("sqlqueue: nil transaction")
 	}
+	if _, pool := tx.(*sql.DB); pool {
+		return false, errors.New("sqlqueue: FirstTime needs the handler's transaction, not a *sql.DB")
+	}
 	if consumer == "" || key == "" {
 		return false, errors.New("sqlqueue: consumer and key are required")
+	}
+	if !validText(consumer) || !validText(key) {
+		return false, errors.New("sqlqueue: consumer and key must be UTF-8 without a zero byte")
 	}
 	query := fmt.Sprintf(
 		"INSERT INTO %s (consumer, key, processed_at_us) VALUES (?, ?, %s) ON CONFLICT (consumer, key) DO NOTHING",

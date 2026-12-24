@@ -59,6 +59,11 @@ with `worker.New` and passes the transport conformance suite.
 envelope, payload size and delay before any SQL. A repeated ID on the same queue
 returns `staffetta.ErrDuplicateMessage` and leaves the first message unchanged.
 
+The queue name, content type, consumer and key must be UTF-8 without a zero
+byte, and headers and trace context must be UTF-8. PostgreSQL cannot store the
+rest as text, and its error would end your transaction, so the queue refuses
+them first on both databases.
+
 To save a message together with the application's own rows, send inside the
 application's transaction with `queue.In(tx)`. `In` accepts any `Querier`:
 `*sql.DB`, `*sql.Conn`, `*sql.Tx` and `*persistence.Tx`. A message sent inside a
@@ -166,13 +171,21 @@ error.
 
 The attempt is counted by the claim and every delivery gets a new random lease
 token. An old or expired token returns `staffetta.ErrLeaseLost` and changes
-nothing. A stored row that cannot be read back (damaged UUIDs, JSON headers,
-trace context or envelope fields) is dead-lettered by the claim with
-`invalid_envelope`, its attempt is not counted, and the claim moves on to the
-next ready message. It never blocks the queue or retries forever. `DeadLetters`
-omits a damaged dead letter whose stored ID is not a UUID or whose reason is not
-fixed, because it cannot be named as a dead letter; `Counts` still counts it as
-dead.
+nothing.
+
+A stored row that cannot be read back (damaged UUIDs, JSON headers, trace
+context or envelope fields, or a value of the wrong type, which SQLite accepts
+in any column) is dead-lettered with `invalid_envelope`, also when it is the
+only message. Its attempt is not counted, and the receiver looks for the next
+ready message at once. `DeadLetters` omits a damaged dead letter whose stored ID
+is not a UUID or whose reason is not fixed, because it cannot be named as a dead
+letter; omitted rows do not use up the limit, and `Counts` still counts them as
+dead. Another value that cannot be read is listed as zero or empty.
+
+A PostgreSQL database may default to `REPEATABLE READ` or `SERIALIZABLE`. The
+queue claims at `READ COMMITTED` anyway, and repeats its own single statements
+there after a conflict, so receivers do not fail. Your transactions keep the
+isolation level you choose.
 
 `Queue` is a `staffetta.Transport`:
 
@@ -187,7 +200,8 @@ runWorker, err := worker.New("users", bus, queue, worker.Options{Queues: []strin
 when this transaction inserted the key, and `false` when a committed
 transaction already recorded it. If the handler's transaction rolls back, the
 key is not recorded and the next delivery runs again. An empty consumer or key
-and a nil transaction are refused.
+and a nil transaction are refused. So is a `*sql.DB`: the key would stay when the
+handler fails, and the retry would skip work that never happened.
 
 The same code is the runnable `Example_firstTime` in
 `internal/sqltest/example_test.go`:
@@ -322,7 +336,8 @@ a marker text in payloads and headers to check it never appears.
 | 8 concurrent `FirstTime` calls, Serializable | 1 runs, 7 skip | 1 runs, 7 get a conflict error (`40001`) |
 | 8 goroutines run `CreateSchema` 5 times at once | Passes | Passes (transaction advisory lock; without a lock prototype saw `23505` on a system table) |
 | A statement error inside a transaction | SQLite can end the whole transaction itself; Persistence reports its lost-transaction error, a plain `*sql.Tx` does not | The transaction aborts and refuses later statements (`25P02`) |
-| Damaged stored row | Dead-lettered as `invalid_envelope`, next ready message delivered | The same |
+| Damaged stored row | Dead-lettered as `invalid_envelope`, also when it is the only message; next ready message delivered | The same |
+| 8 receivers with a `REPEATABLE READ` or `SERIALIZABLE` database default | Does not apply | No errors |
 | 2,000 messages, 8 receivers on two pools | No duplicates, nothing lost, leases respected | The same |
 | Clock | SQLite's `unixepoch('subsec')` scaled to microseconds (millisecond resolution) | `clock_timestamp()` in microseconds; `now()` is not used |
 

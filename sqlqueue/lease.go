@@ -27,7 +27,9 @@ func (q *Queue) Extend(ctx context.Context, lease staffetta.Lease, d time.Durati
 		q.messagesTable(), q.nowExpr(), q.nowExpr(),
 	)
 	var expiresAtUS int64
-	err := q.db.QueryRowContext(ctx, q.bind(query), microseconds(d), lease.Token).Scan(&expiresAtUS)
+	err := q.single(ctx, func(db Querier) error {
+		return db.QueryRowContext(ctx, q.bind(query), microseconds(d), lease.Token).Scan(&expiresAtUS)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, staffetta.ErrLeaseLost
 	}
@@ -49,18 +51,7 @@ func (q *Queue) Ack(ctx context.Context, lease staffetta.Lease) error {
 		"DELETE FROM %s WHERE lease_token = ? AND dead_at_us = 0 AND visible_at_us > %s",
 		q.messagesTable(), q.nowExpr(),
 	)
-	result, err := q.db.ExecContext(ctx, q.bind(query), lease.Token)
-	if err != nil {
-		return fmt.Errorf("sqlqueue: ack: %w", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("sqlqueue: ack: %w", err)
-	}
-	if affected == 0 {
-		return staffetta.ErrLeaseLost
-	}
-	return nil
+	return q.changeLease(ctx, "ack", query, lease.Token)
 }
 
 // Retry releases a live lease so the message is delivered again after delay.
@@ -78,18 +69,7 @@ func (q *Queue) Retry(ctx context.Context, lease staffetta.Lease, delay time.Dur
 		"UPDATE %s SET lease_token = '', visible_at_us = %s + ? WHERE lease_token = ? AND dead_at_us = 0 AND visible_at_us > %s",
 		q.messagesTable(), q.nowExpr(), q.nowExpr(),
 	)
-	result, err := q.db.ExecContext(ctx, q.bind(query), microseconds(delay), lease.Token)
-	if err != nil {
-		return fmt.Errorf("sqlqueue: retry: %w", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("sqlqueue: retry: %w", err)
-	}
-	if affected == 0 {
-		return staffetta.ErrLeaseLost
-	}
-	return nil
+	return q.changeLease(ctx, "retry", query, microseconds(delay), lease.Token)
 }
 
 // DeadLetter moves a live lease's message to the dead letters with a fixed
@@ -108,16 +88,48 @@ func (q *Queue) DeadLetter(ctx context.Context, lease staffetta.Lease, reason st
 		"UPDATE %s SET lease_token = '', dead_at_us = %s, dead_reason = ? WHERE lease_token = ? AND dead_at_us = 0 AND visible_at_us > %s",
 		q.messagesTable(), q.nowExpr(), q.nowExpr(),
 	)
-	result, err := q.db.ExecContext(ctx, q.bind(query), string(reason), lease.Token)
+	return q.changeLease(ctx, "dead letter", query, string(reason), lease.Token)
+}
+
+// changeLease runs a statement that matches a live lease. No matching row
+// means the lease is lost.
+func (q *Queue) changeLease(ctx context.Context, action, query string, args ...any) error {
+	var affected int64
+	err := q.single(ctx, func(db Querier) error {
+		result, err := db.ExecContext(ctx, q.bind(query), args...)
+		if err != nil {
+			return err
+		}
+		affected, err = result.RowsAffected()
+		return err
+	})
 	if err != nil {
-		return fmt.Errorf("sqlqueue: dead letter: %w", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("sqlqueue: dead letter: %w", err)
+		return fmt.Errorf("sqlqueue: %s: %w", action, err)
 	}
 	if affected == 0 {
 		return staffetta.ErrLeaseLost
 	}
 	return nil
+}
+
+// single runs one statement that is its own transaction. A stricter default
+// isolation level in PostgreSQL can refuse it with a serialization failure,
+// which changes nothing. It then runs again at READ COMMITTED, where a single
+// statement cannot fail that way. Never use it for an application's
+// transaction.
+func (q *Queue) single(ctx context.Context, statement func(Querier) error) error {
+	err := statement(q.db)
+	var state interface{ SQLState() string }
+	if !errors.As(err, &state) || state.SQLState() != "40001" {
+		return err
+	}
+	tx, err := q.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	if err := statement(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }

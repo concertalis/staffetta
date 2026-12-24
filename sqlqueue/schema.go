@@ -27,12 +27,12 @@ func buildSchema(dialect Dialect, prefix string) []string {
   queue TEXT NOT NULL,
   id TEXT NOT NULL,
   name TEXT NOT NULL,
-  version INTEGER NOT NULL,
+  version %s NOT NULL,
   correlation_id TEXT NOT NULL,
   causation_id TEXT NOT NULL,
   content_type TEXT NOT NULL,
   created_at_us %s NOT NULL,
-  attempt INTEGER NOT NULL,
+  attempt %s NOT NULL,
   visible_at_us %s NOT NULL,
   lease_token TEXT NOT NULL,
   dead_reason TEXT NOT NULL,
@@ -41,7 +41,7 @@ func buildSchema(dialect Dialect, prefix string) []string {
   trace_context %s NOT NULL,
   payload %s NOT NULL,
   PRIMARY KEY (queue, id)
-)`, messages, integer, integer, integer, blob, blob, blob),
+)`, messages, integer, integer, integer, integer, integer, blob, blob, blob),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (queue, visible_at_us) WHERE dead_at_us = 0`, claimIndex, messages),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (lease_token)`, leaseIndex, messages),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/concertalis/staffetta"
 )
@@ -21,7 +23,9 @@ func (q *Queue) Publish(ctx context.Context, queue string, e staffetta.Envelope,
 	if err := q.validatePublish(queue, e, delay); err != nil {
 		return err
 	}
-	return q.insertMessage(ctx, q.db, queue, e, delay)
+	return q.single(ctx, func(db Querier) error {
+		return q.insertMessage(ctx, db, queue, e, delay)
+	})
 }
 
 func (q *Queue) validatePublish(queue string, e staffetta.Envelope, delay time.Duration) error {
@@ -34,10 +38,40 @@ func (q *Queue) validatePublish(queue string, e staffetta.Envelope, delay time.D
 	if err := e.Validate(); err != nil {
 		return err
 	}
+	if !validText(queue) {
+		return errors.New("sqlqueue: queue name must be UTF-8 without a zero byte")
+	}
+	if !validText(e.ContentType) {
+		return errors.New("sqlqueue: content type must be UTF-8 without a zero byte")
+	}
+	if !validMap(e.Headers) {
+		return errors.New("sqlqueue: headers must be UTF-8")
+	}
+	if !validMap(e.TraceContext) {
+		return errors.New("sqlqueue: trace context must be UTF-8")
+	}
 	if len(e.Payload) > q.maxPayload {
 		return fmt.Errorf("sqlqueue: payload is %d bytes; limit is %d bytes", len(e.Payload), q.maxPayload)
 	}
 	return nil
+}
+
+// validText reports whether PostgreSQL can store value as text. It refuses a
+// zero byte and invalid UTF-8, and the failed statement would end the
+// application's transaction.
+func validText(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsRune(value, 0)
+}
+
+// validMap reports whether JSON can store values unchanged. It would silently
+// replace invalid UTF-8, and it escapes a zero byte.
+func validMap(values map[string]string) bool {
+	for key, value := range values {
+		if !utf8.ValidString(key) || !utf8.ValidString(value) {
+			return false
+		}
+	}
+	return true
 }
 
 // In returns a Publisher that sends inside tx. A nil tx, a finished

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/concertalis/persistence/postgres"
@@ -121,15 +122,25 @@ func WrapTransport(transport staffetta.Transport, db *sql.DB) *ClosingTransport 
 func (c *ClosingTransport) Close() error {
 	c.once.Do(func() {
 		transportErr := c.Transport.Close()
-		c.inUse = c.db.Stats().InUse
+		c.inUse = settledInUse(c.db)
 		dbErr := c.db.Close()
 		c.err = errors.Join(transportErr, dbErr)
 	})
 	return c.err
 }
 
-// InUseAtClose returns the number of database connections in use when Close
-// ran.
+// settledInUse returns the connections still in use after giving receivers
+// that Close has just woken up to two seconds to hand theirs back.
+func settledInUse(db *sql.DB) int {
+	deadline := time.Now().Add(2 * time.Second)
+	for db.Stats().InUse != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	return db.Stats().InUse
+}
+
+// InUseAtClose returns the number of database connections that were still in
+// use after the transport stopped.
 func (c *ClosingTransport) InUseAtClose() int {
 	return c.inUse
 }

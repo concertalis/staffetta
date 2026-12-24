@@ -12,29 +12,27 @@ import (
 	"github.com/concertalis/staffetta"
 )
 
-const messageColumns = "queue, id, name, version, correlation_id, causation_id, content_type, created_at_us, attempt, visible_at_us, lease_token, dead_reason, dead_at_us, headers, trace_context, payload"
+const messageColumns = "id, name, version, correlation_id, causation_id, content_type, created_at_us, attempt, headers, trace_context, payload"
 
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// rawMessage holds a stored row exactly as the driver returned it. SQLite
+// stores a value of any type in any column, so scanning into fixed Go types
+// would turn one damaged row into an error on every Receive.
 type rawMessage struct {
-	queue         string
-	id            string
-	name          string
-	correlationID string
-	causationID   string
-	contentType   string
-	leaseToken    string
-	deadReason    string
-	headers       []byte
-	traceContext  []byte
-	payload       []byte
-	createdAtUS   int64
-	visibleAtUS   int64
-	deadAtUS      int64
-	version       int
-	attempt       int
+	id            any
+	name          any
+	version       any
+	correlationID any
+	causationID   any
+	contentType   any
+	createdAtUS   any
+	attempt       any
+	headers       any
+	traceContext  any
+	payload       any
 }
 
 var errDamagedMessage = errors.New("sqlqueue: stored message is damaged")
@@ -42,7 +40,6 @@ var errDamagedMessage = errors.New("sqlqueue: stored message is damaged")
 func scanMessage(scanner rowScanner) (rawMessage, error) {
 	var message rawMessage
 	err := scanner.Scan(
-		&message.queue,
 		&message.id,
 		&message.name,
 		&message.version,
@@ -51,10 +48,6 @@ func scanMessage(scanner rowScanner) (rawMessage, error) {
 		&message.contentType,
 		&message.createdAtUS,
 		&message.attempt,
-		&message.visibleAtUS,
-		&message.leaseToken,
-		&message.deadReason,
-		&message.deadAtUS,
 		&message.headers,
 		&message.traceContext,
 		&message.payload,
@@ -62,41 +55,70 @@ func scanMessage(scanner rowScanner) (rawMessage, error) {
 	return message, err
 }
 
-func decodeEnvelope(message rawMessage, attempt int) (staffetta.Envelope, error) {
-	id, err := uuid.Parse(message.id)
+// columnReader converts stored values and remembers whether one had the wrong
+// type.
+type columnReader struct {
+	damaged bool
+}
+
+func (r *columnReader) text(value any) string {
+	return string(r.bytes(value))
+}
+
+func (r *columnReader) bytes(value any) []byte {
+	switch stored := value.(type) {
+	case string:
+		return []byte(stored)
+	case []byte:
+		return stored
+	default:
+		r.damaged = true
+		return nil
+	}
+}
+
+func (r *columnReader) integer(value any) int64 {
+	stored, ok := value.(int64)
+	if !ok {
+		r.damaged = true
+	}
+	return stored
+}
+
+func (r *columnReader) id(value any) uuid.UUID {
+	id, err := uuid.Parse(r.text(value))
 	if err != nil {
-		return staffetta.Envelope{}, errDamagedMessage
+		r.damaged = true
 	}
-	correlationID, err := uuid.Parse(message.correlationID)
-	if err != nil {
-		return staffetta.Envelope{}, errDamagedMessage
+	return id
+}
+
+func (r *columnReader) stringMap(value any) map[string]string {
+	var values map[string]string
+	if err := json.Unmarshal(r.bytes(value), &values); err != nil {
+		r.damaged = true
 	}
-	causationID, err := uuid.Parse(message.causationID)
-	if err != nil {
-		return staffetta.Envelope{}, errDamagedMessage
-	}
-	var headers map[string]string
-	if err := json.Unmarshal(message.headers, &headers); err != nil {
-		return staffetta.Envelope{}, errDamagedMessage
-	}
-	var traceContext map[string]string
-	if err := json.Unmarshal(message.traceContext, &traceContext); err != nil {
-		return staffetta.Envelope{}, errDamagedMessage
-	}
+	return values
+}
+
+// decodeEnvelope rebuilds the envelope of the delivery that is being claimed,
+// so its attempt is one more than the stored one.
+func decodeEnvelope(message rawMessage) (staffetta.Envelope, error) {
+	var read columnReader
 	envelope := staffetta.Envelope{
-		ID:            id,
-		Name:          message.name,
-		Version:       message.version,
-		CorrelationID: correlationID,
-		CausationID:   causationID,
-		CreatedAt:     time.UnixMicro(message.createdAtUS).UTC(),
-		Attempt:       attempt,
-		ContentType:   message.contentType,
-		Headers:       headers,
-		TraceContext:  traceContext,
-		Payload:       message.payload,
+		ID:            read.id(message.id),
+		Name:          read.text(message.name),
+		Version:       int(read.integer(message.version)),
+		CorrelationID: read.id(message.correlationID),
+		CausationID:   read.id(message.causationID),
+		CreatedAt:     time.UnixMicro(read.integer(message.createdAtUS)).UTC(),
+		Attempt:       int(read.integer(message.attempt)) + 1,
+		ContentType:   read.text(message.contentType),
+		Headers:       read.stringMap(message.headers),
+		TraceContext:  read.stringMap(message.traceContext),
+		Payload:       read.bytes(message.payload),
 	}
-	if err := envelope.Validate(); err != nil {
+	if read.damaged || envelope.Validate() != nil {
 		return staffetta.Envelope{}, errDamagedMessage
 	}
 	return envelope, nil
@@ -129,12 +151,15 @@ func (q *Queue) Receive(ctx context.Context, queue string, lease time.Duration) 
 			}
 			continue
 		}
-		delivery, claimed, err := q.claim(ctx, callCtx, queue, lease)
+		delivery, outcome, err := q.claim(ctx, callCtx, queue, lease)
 		if err != nil {
 			return staffetta.Delivery{}, err
 		}
-		if claimed {
+		if outcome == claimDelivered {
 			return delivery, nil
+		}
+		if outcome == claimDamaged {
+			continue // The damaged row is out of the way; look again at once.
 		}
 		if waitErr := q.wait(callCtx, ctx); waitErr != nil {
 			return staffetta.Delivery{}, waitErr
@@ -148,7 +173,9 @@ func (q *Queue) hasReady(callCtx, callerCtx context.Context, queue string) (bool
 		q.messagesTable(), q.nowExpr(),
 	)
 	var one int
-	err := q.db.QueryRowContext(callCtx, q.bind(query), queue).Scan(&one)
+	err := q.single(callCtx, func(db Querier) error {
+		return db.QueryRowContext(callCtx, q.bind(query), queue).Scan(&one)
+	})
 	switch {
 	case err == nil:
 		return true, nil
@@ -211,181 +238,119 @@ func (q *Queue) acquireClaimConn(callCtx, callerCtx context.Context) (*sql.Conn,
 	return conn, nil
 }
 
-func (q *Queue) claim(callerCtx, callCtx context.Context, queue string, lease time.Duration) (staffetta.Delivery, bool, error) {
-	if q.dialect == SQLite {
-		return q.claimSQLite(callerCtx, callCtx, queue, lease)
-	}
-	return q.claimPostgres(callerCtx, callCtx, queue, lease)
-}
+// claimOutcome says what one claim transaction did.
+type claimOutcome int
 
-func (q *Queue) claimSQLite(callerCtx, callCtx context.Context, queue string, lease time.Duration) (staffetta.Delivery, bool, error) {
+const (
+	claimNothing claimOutcome = iota
+	claimDelivered
+	claimDamaged
+)
+
+// claim runs one claim transaction. It handles one row, and commits both a
+// delivery and the move of a damaged row to the dead letters.
+func (q *Queue) claim(callerCtx, callCtx context.Context, queue string, lease time.Duration) (staffetta.Delivery, claimOutcome, error) {
 	conn, err := q.acquireClaimConn(callCtx, callerCtx)
 	if err != nil {
-		return staffetta.Delivery{}, false, err
+		return staffetta.Delivery{}, claimNothing, err
 	}
 	defer func() { _ = conn.Close() }()
 	if q.isClosed() {
-		return staffetta.Delivery{}, false, staffetta.ErrClosed
+		return staffetta.Delivery{}, claimNothing, staffetta.ErrClosed
 	}
-	if _, beginErr := conn.ExecContext(callCtx, "BEGIN IMMEDIATE"); beginErr != nil {
+	if beginErr := q.beginClaim(callCtx, conn); beginErr != nil {
 		discardConn(conn)
 		if q.isClosed() {
-			return staffetta.Delivery{}, false, staffetta.ErrClosed
+			return staffetta.Delivery{}, claimNothing, staffetta.ErrClosed
 		}
 		if ctxErr := callerCtx.Err(); ctxErr != nil {
-			return staffetta.Delivery{}, false, ctxErr
+			return staffetta.Delivery{}, claimNothing, ctxErr
 		}
-		if ctxErr := callCtx.Err(); ctxErr != nil {
-			return staffetta.Delivery{}, false, ctxErr
-		}
-		return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: begin claim: %w", beginErr)
+		return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: begin claim: %w", beginErr)
 	}
 	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), claimTimeout)
 	defer cancel()
-	delivery, claimed, err := q.claimSQLiteTx(claimCtx, conn, queue, lease)
-	if err != nil {
+	delivery, outcome, err := q.claimRow(claimCtx, conn, queue, lease)
+	if err != nil || outcome == claimNothing {
 		rollbackConn(claimCtx, conn)
-		return staffetta.Delivery{}, false, err
-	}
-	if !claimed {
-		rollbackConn(claimCtx, conn)
-		return staffetta.Delivery{}, false, nil
+		return staffetta.Delivery{}, claimNothing, err
 	}
 	if _, err := conn.ExecContext(claimCtx, "COMMIT"); err != nil {
 		rollbackConn(claimCtx, conn)
-		return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: commit claim: %w", err)
+		return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: commit claim: %w", err)
 	}
-	return delivery, true, nil
+	return delivery, outcome, nil
 }
 
-func (q *Queue) claimSQLiteTx(ctx context.Context, conn *sql.Conn, queue string, lease time.Duration) (staffetta.Delivery, bool, error) {
-	for {
-		selectQuery := fmt.Sprintf(
-			"SELECT %s FROM %s WHERE queue = ? AND dead_at_us = 0 AND visible_at_us <= %s ORDER BY visible_at_us, id LIMIT 1",
-			messageColumns, q.messagesTable(), q.nowExpr(),
-		)
-		message, err := scanMessage(conn.QueryRowContext(ctx, q.bind(selectQuery), queue))
-		if errors.Is(err, sql.ErrNoRows) {
-			return staffetta.Delivery{}, false, nil
-		}
-		if err != nil {
-			return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: claim message: %w", err)
-		}
-		nextAttempt := message.attempt + 1
-		envelope, decodeErr := decodeEnvelope(message, nextAttempt)
-		if decodeErr != nil {
-			if markErr := q.markDamaged(ctx, conn, queue, message.id); markErr != nil {
-				return staffetta.Delivery{}, false, markErr
-			}
-			continue
-		}
-		token := uuid.New().String()
-		updateQuery := fmt.Sprintf(
-			"UPDATE %s SET lease_token = ?, attempt = ?, visible_at_us = %s + ? WHERE queue = ? AND id = ? AND dead_at_us = 0",
-			q.messagesTable(), q.nowExpr(),
-		)
-		result, err := conn.ExecContext(ctx, q.bind(updateQuery), token, nextAttempt, microseconds(lease), queue, message.id)
-		if err != nil {
-			return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: claim message: %w", err)
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: claim message: %w", err)
-		}
-		if affected != 1 {
-			return staffetta.Delivery{}, false, errors.New("sqlqueue: claim message: row was not updated")
-		}
-		return staffetta.Delivery{
-			Queue:    queue,
-			Lease:    staffetta.Lease{Token: token},
-			Envelope: envelope,
-		}, true, nil
+// beginClaim starts the claim transaction. SQLite waits for the write lock
+// with the caller's context. PostgreSQL names its isolation level, because
+// SKIP LOCKED returns conflict errors under a stricter database default.
+func (q *Queue) beginClaim(callCtx context.Context, conn *sql.Conn) error {
+	if q.dialect == SQLite {
+		_, err := conn.ExecContext(callCtx, "BEGIN IMMEDIATE")
+		return err
 	}
-}
-
-func (q *Queue) claimPostgres(callerCtx, callCtx context.Context, queue string, lease time.Duration) (staffetta.Delivery, bool, error) {
-	conn, err := q.acquireClaimConn(callCtx, callerCtx)
-	if err != nil {
-		return staffetta.Delivery{}, false, err
-	}
-	defer func() { _ = conn.Close() }()
-	if q.isClosed() {
-		return staffetta.Delivery{}, false, staffetta.ErrClosed
-	}
-	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), claimTimeout)
+	beginCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), claimTimeout)
 	defer cancel()
-	if _, beginErr := conn.ExecContext(claimCtx, "BEGIN"); beginErr != nil {
-		discardConn(conn)
-		return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: begin claim: %w", beginErr)
-	}
-	delivery, claimed, err := q.claimPostgresTx(claimCtx, conn, queue, lease)
-	if err != nil {
-		rollbackConn(claimCtx, conn)
-		return staffetta.Delivery{}, false, err
-	}
-	if !claimed {
-		rollbackConn(claimCtx, conn)
-		return staffetta.Delivery{}, false, nil
-	}
-	if _, err := conn.ExecContext(claimCtx, "COMMIT"); err != nil {
-		rollbackConn(claimCtx, conn)
-		return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: commit claim: %w", err)
-	}
-	return delivery, true, nil
+	_, err := conn.ExecContext(beginCtx, "BEGIN ISOLATION LEVEL READ COMMITTED")
+	return err
 }
 
-func (q *Queue) claimPostgresTx(ctx context.Context, conn *sql.Conn, queue string, lease time.Duration) (staffetta.Delivery, bool, error) {
-	for {
-		selectQuery := fmt.Sprintf(
-			"SELECT %s FROM %s WHERE queue = ? AND dead_at_us = 0 AND visible_at_us <= %s ORDER BY visible_at_us, id LIMIT 1 FOR UPDATE SKIP LOCKED",
-			messageColumns, q.messagesTable(), q.nowExpr(),
-		)
-		message, err := scanMessage(conn.QueryRowContext(ctx, q.bind(selectQuery), queue))
-		if errors.Is(err, sql.ErrNoRows) {
-			return staffetta.Delivery{}, false, nil
-		}
-		if err != nil {
-			return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: claim message: %w", err)
-		}
-		nextAttempt := message.attempt + 1
-		envelope, decodeErr := decodeEnvelope(message, nextAttempt)
-		if decodeErr != nil {
-			if markErr := q.markDamaged(ctx, conn, queue, message.id); markErr != nil {
-				return staffetta.Delivery{}, false, markErr
-			}
-			continue
-		}
-		token := uuid.New().String()
-		updateQuery := fmt.Sprintf(
-			"UPDATE %s SET lease_token = ?, attempt = ?, visible_at_us = %s + ? WHERE queue = ? AND id = ? AND dead_at_us = 0",
+func (q *Queue) claimRow(ctx context.Context, conn *sql.Conn, queue string, lease time.Duration) (staffetta.Delivery, claimOutcome, error) {
+	selectQuery := fmt.Sprintf(
+		"SELECT %s FROM %s WHERE queue = ? AND dead_at_us = 0 AND visible_at_us <= %s ORDER BY visible_at_us, id LIMIT 1",
+		messageColumns, q.messagesTable(), q.nowExpr(),
+	)
+	if q.dialect == PostgreSQL {
+		selectQuery += " FOR UPDATE SKIP LOCKED"
+	}
+	message, err := scanMessage(conn.QueryRowContext(ctx, q.bind(selectQuery), queue))
+	if errors.Is(err, sql.ErrNoRows) {
+		return staffetta.Delivery{}, claimNothing, nil
+	}
+	if err != nil {
+		return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: claim message: %w", err)
+	}
+	// Both updates name the row by its stored ID, which need not be readable.
+	envelope, err := decodeEnvelope(message)
+	if err != nil {
+		query := fmt.Sprintf(
+			"UPDATE %s SET dead_at_us = %s, dead_reason = ?, lease_token = '' WHERE queue = ? AND id = ? AND dead_at_us = 0",
 			q.messagesTable(), q.nowExpr(),
 		)
-		result, err := conn.ExecContext(ctx, q.bind(updateQuery), token, nextAttempt, microseconds(lease), queue, message.id)
-		if err != nil {
-			return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: claim message: %w", err)
+		if err := updateOneRow(ctx, conn, q.bind(query), string(staffetta.ReasonInvalidEnvelope), queue, message.id); err != nil {
+			return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: dead-letter damaged message: %w", err)
 		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return staffetta.Delivery{}, false, fmt.Errorf("sqlqueue: claim message: %w", err)
-		}
-		if affected != 1 {
-			return staffetta.Delivery{}, false, errors.New("sqlqueue: claim message: row was not updated")
-		}
-		return staffetta.Delivery{
-			Queue:    queue,
-			Lease:    staffetta.Lease{Token: token},
-			Envelope: envelope,
-		}, true, nil
+		return staffetta.Delivery{}, claimDamaged, nil
 	}
-}
-
-func (q *Queue) markDamaged(ctx context.Context, execer Querier, queue, id string) error {
+	token := uuid.New().String()
 	query := fmt.Sprintf(
-		"UPDATE %s SET dead_at_us = %s, dead_reason = ?, lease_token = '' WHERE queue = ? AND id = ? AND dead_at_us = 0",
+		"UPDATE %s SET lease_token = ?, attempt = ?, visible_at_us = %s + ? WHERE queue = ? AND id = ? AND dead_at_us = 0",
 		q.messagesTable(), q.nowExpr(),
 	)
-	if _, err := execer.ExecContext(ctx, q.bind(query), string(staffetta.ReasonInvalidEnvelope), queue, id); err != nil {
-		return fmt.Errorf("sqlqueue: dead-letter damaged message: %w", err)
+	if err := updateOneRow(ctx, conn, q.bind(query), token, envelope.Attempt, microseconds(lease), queue, message.id); err != nil {
+		return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: claim message: %w", err)
+	}
+	return staffetta.Delivery{
+		Queue:    queue,
+		Lease:    staffetta.Lease{Token: token},
+		Envelope: envelope,
+	}, claimDelivered, nil
+}
+
+// updateOneRow fails unless the statement changed exactly one row. A claim
+// that changed nothing would otherwise find the same row again, forever.
+func updateOneRow(ctx context.Context, conn *sql.Conn, query string, args ...any) error {
+	result, err := conn.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return errors.New("row was not updated")
 	}
 	return nil
 }
