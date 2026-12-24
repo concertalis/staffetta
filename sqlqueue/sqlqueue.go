@@ -88,6 +88,7 @@ type Queue struct {
 	closeCtx    context.Context
 	db          *sql.DB
 	closeCancel context.CancelFunc
+	writing     chan struct{}
 	prefix      string
 	schema      []string
 	dialect     Dialect
@@ -141,6 +142,7 @@ func New(db *sql.DB, dialect Dialect, options Options) (*Queue, error) {
 		poll:        poll,
 		closeCtx:    closeCtx,
 		closeCancel: closeCancel,
+		writing:     make(chan struct{}, 1),
 	}
 	queue.schema = buildSchema(dialect, prefix)
 	return queue, nil

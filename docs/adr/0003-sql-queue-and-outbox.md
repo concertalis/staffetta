@@ -342,7 +342,7 @@ in payloads and headers and check that it appears in no error or rendering.
 | Same ID twice with `ON CONFLICT DO NOTHING` | 0 rows; the transaction still commits and `ErrDuplicateMessage` is returned | The same; the transaction remains usable |
 | `Receive` cancelled during the claim, using the caller's context | Nothing lost in 400 tries | The message can be lost until its lease ends (306 of 400 tries in the prototype) |
 | The same, with the claim protected from cancellation | Nothing lost | Nothing lost |
-| Protected claim while another transaction is writing | `Receive` waits for the write lock, up to the context or busy timeout | Returns at once, receivers do not wait for each other |
+| Protected claim while another transaction is writing | `Receive` waits for the write lock until the context ends, also past the busy timeout | Returns at once, receivers do not wait for each other |
 | `BEGIN IMMEDIATE` with a 50 ms context while another transaction writes | Stops after about 51 ms | Does not apply |
 | 8 handlers record the same key at once, default isolation | 1 runs, 7 skip | The same |
 | The same with `Serializable` | 1 runs, 7 skip | 1 runs, 7 get a conflict error (`40001`) |
@@ -369,6 +369,10 @@ transport stores messages. It adds no `require` or `replace` to the root
   can send inside an application transaction.
 - SQLite serialises writers, so a busy writer delays claims; PostgreSQL
   receivers skip locked rows and do not wait.
+- SQLite does not serve waiting writers in order. The single-statement writes
+  and claims of one `Queue` therefore take turns, so that none of them waits
+  past the busy timeout because of the others. Other queues and the
+  application can still make a write fail with `SQLITE_BUSY`.
 - The PostgreSQL serializable case returns a conflict error rather than
   `false`; callers check the dialect or retry the transaction and then get
   `false`.

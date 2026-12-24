@@ -112,12 +112,35 @@ func (q *Queue) changeLease(ctx context.Context, action, query string, args ...a
 	return nil
 }
 
-// single runs one statement that is its own transaction. A stricter default
+// single runs one writing statement that is its own transaction. Never use it
+// for an application's transaction. A stricter default
 // isolation level in PostgreSQL can refuse it with a serialization failure,
 // which changes nothing. It then runs again at READ COMMITTED, where a single
-// statement cannot fail that way. Never use it for an application's
-// transaction.
+// statement cannot fail that way.
 func (q *Queue) single(ctx context.Context, statement func(Querier) error) error {
+	if q.dialect == SQLite {
+		release, err := q.writeSlot(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	return q.statement(ctx, statement)
+}
+
+// writeSlot lets one write of this queue at a time wait for SQLite's write
+// lock. SQLite does not serve waiting writers in order, so many of them can
+// keep one waiting past its busy timeout.
+func (q *Queue) writeSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case q.writing <- struct{}{}:
+		return func() { <-q.writing }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (q *Queue) statement(ctx context.Context, statement func(Querier) error) error {
 	err := statement(q.db)
 	var state interface{ SQLState() string }
 	if !errors.As(err, &state) || state.SQLState() != "40001" {

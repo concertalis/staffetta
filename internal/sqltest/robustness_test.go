@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -293,4 +294,58 @@ func TestWrapTransportWaitsForStoppingReceivers(t *testing.T) {
 	if inUse := wrapped.InUseAtClose(); inUse != 0 {
 		t.Errorf("InUseAtClose = %d, want 0 after the receiver stopped", inUse)
 	}
+}
+
+// openBusySQLite opens a database whose statements give up on SQLite's write
+// lock after busy.
+func openBusySQLite(t *testing.T, path string, busy time.Duration) *sql.DB {
+	t.Helper()
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)", filepath.ToSlash(path), busy.Milliseconds())
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open SQLite database: %v", err)
+	}
+	CloseAtEnd(t, db)
+	return db
+}
+
+// Another writer can hold SQLite's lock longer than the busy timeout. That is
+// not a failure of Receive, which waits as long as its context allows.
+func TestReceiveOutlastsSQLiteBusyTimeout(t *testing.T) {
+	db := openBusySQLite(t, SQLitePath(t), 20*time.Millisecond)
+	queue, _ := newQueue(t, db, sqlqueue.SQLite)
+	id := uuid.New()
+	if err := queue.Publish(context.Background(), queueName, testEnvelope(id, "{}"), 0); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	writer, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer func() { _ = writer.Close() }()
+	if _, err := writer.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("begin writer: %v", err)
+	}
+
+	start := time.Now()
+	if _, err := receiveWithin(t, queue, 200*time.Millisecond, time.Minute); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Receive while locked = %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("Receive returned after %v, want soon after 200ms", elapsed)
+	}
+
+	released := make(chan error, 1)
+	time.AfterFunc(200*time.Millisecond, func() {
+		_, err := writer.ExecContext(context.Background(), "ROLLBACK")
+		released <- err
+	})
+	delivery := mustReceive(t, queue, time.Minute)
+	if err := <-released; err != nil {
+		t.Fatalf("release lock: %v", err)
+	}
+	if delivery.Envelope.ID != id || delivery.Envelope.Attempt != 1 {
+		t.Errorf("delivery = %s attempt %d, want %s attempt 1", delivery.Envelope.ID, delivery.Envelope.Attempt, id)
+	}
+	mustAck(t, queue, delivery.Lease)
 }

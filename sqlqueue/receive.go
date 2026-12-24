@@ -173,7 +173,7 @@ func (q *Queue) hasReady(callCtx, callerCtx context.Context, queue string) (bool
 		q.messagesTable(), q.nowExpr(),
 	)
 	var one int
-	err := q.single(callCtx, func(db Querier) error {
+	err := q.statement(callCtx, func(db Querier) error {
 		return db.QueryRowContext(callCtx, q.bind(query), queue).Scan(&one)
 	})
 	switch {
@@ -250,6 +250,16 @@ const (
 // claim runs one claim transaction. It handles one row, and commits both a
 // delivery and the move of a damaged row to the dead letters.
 func (q *Queue) claim(callerCtx, callCtx context.Context, queue string, lease time.Duration) (staffetta.Delivery, claimOutcome, error) {
+	if q.dialect == SQLite {
+		release, slotErr := q.writeSlot(callCtx)
+		if slotErr != nil {
+			if q.isClosed() {
+				return staffetta.Delivery{}, claimNothing, staffetta.ErrClosed
+			}
+			return staffetta.Delivery{}, claimNothing, slotErr
+		}
+		defer release()
+	}
 	conn, err := q.acquireClaimConn(callCtx, callerCtx)
 	if err != nil {
 		return staffetta.Delivery{}, claimNothing, err
@@ -266,6 +276,9 @@ func (q *Queue) claim(callerCtx, callCtx context.Context, queue string, lease ti
 		if ctxErr := callerCtx.Err(); ctxErr != nil {
 			return staffetta.Delivery{}, claimNothing, ctxErr
 		}
+		if q.dialect == SQLite && isBusy(beginErr) {
+			return staffetta.Delivery{}, claimNothing, nil // Another writer; ask again until the context ends.
+		}
 		return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: begin claim: %w", beginErr)
 	}
 	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), claimTimeout)
@@ -280,6 +293,15 @@ func (q *Queue) claim(callerCtx, callCtx context.Context, queue string, lease ti
 		return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: commit claim: %w", err)
 	}
 	return delivery, outcome, nil
+}
+
+// isBusy reports SQLite's "database is locked": the write lock stayed taken
+// for the whole busy timeout, and the statement did nothing. The extended
+// result codes keep the primary code in the low byte.
+func isBusy(err error) bool {
+	const sqliteBusy = 5
+	var coded interface{ Code() int }
+	return errors.As(err, &coded) && coded.Code()&0xff == sqliteBusy
 }
 
 // beginClaim starts the claim transaction. SQLite waits for the write lock
