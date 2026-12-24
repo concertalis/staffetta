@@ -1,24 +1,24 @@
 # Staffetta
 
-> Staffetta is a Go library for typed commands, queries and events with explicit contracts, bounded envelopes, queues, an in-memory transport and a worker that exports consumer edges. Version v0.1.0 is released. On master after v0.1.0, the unreleased sqlqueue package adds a durable SQL queue, transactional outbox and processed keys for SQLite and PostgreSQL; it is not in a release yet. Brokers, relay, LISTEN/NOTIFY and any CLI program are not implemented.
+> Staffetta is a Go library for typed commands, queries and events with explicit contracts, bounded envelopes, queues, an in-memory transport and a worker that exports consumer edges. The current version is v0.2.0. Its sqlqueue package adds a durable SQL queue, transactional outbox and processed keys for SQLite and PostgreSQL. Brokers, relay, LISTEN/NOTIFY and any CLI program are not implemented.
 
 Source and full docs: https://github.com/concertalis/staffetta
 
-Install: `go get github.com/concertalis/staffetta@v0.1.0` with Go 1.27 or later. Until v1.0.0 a minor version may change the API; the changelog records every change.
+Install: `go get github.com/concertalis/staffetta@v0.2.0` with Go 1.27 or later. Until v1.0.0 a minor version may change the API; the changelog records every change.
 
 ## Use
 
 Import `github.com/concertalis/staffetta`. Build a `Command[M, R]`, `Query[M, R]` or `Event[M]` contract, optionally give it a queue with `OnQueue`, register handlers or subscribers on a `Builder`, and call `Build` to get an immutable `Bus`. `Dispatch` and `Publish` stay local. `NewSender` accepts a `Publisher` (every `Transport` is one) and sends queued contracts; `memory.New` is the process-local adapter and the `conformance` package tests other adapters. `Bus.Process` decodes and runs an envelope, `Builder.Upcast` chains version converters, and `worker.New`/`Worker.Run` provide lease renewal, retries, dead letters and graceful shutdown. `descriptor.Export` accepts messages and workers and emits declared `handles`, `accepts`, `returns`, `publishes` and `consumes` edges. Runnable examples live in the package `example_test.go` files and run with `go test ./...`.
 
-The unreleased `github.com/concertalis/staffetta/sqlqueue` package is a durable `Transport` and transactional outbox in the application's SQLite or PostgreSQL database. `Queue.In(tx)` sends inside `sql.Tx` or `persistence.Tx`; the database clock decides delays and leases; PostgreSQL claims use `FOR UPDATE SKIP LOCKED`. `FirstTime` records processed keys per consumer inside the handler's transaction; `ForgetProcessed` removes old keys explicitly; `Counts`, `DeadLetters` and `ReplayDeadLetters` are the operator calls. Tests that need drivers live in the test-only module `internal/sqltest`. The root module stays standard-library only.
+The `github.com/concertalis/staffetta/sqlqueue` package is a durable `Transport` and transactional outbox in the application's SQLite or PostgreSQL database. `Queue.In(tx)` sends inside `sql.Tx` or `persistence.Tx`; the database clock decides delays and leases; PostgreSQL claims use `FOR UPDATE SKIP LOCKED`. `FirstTime` records processed keys per consumer inside the handler's transaction; `ForgetProcessed` removes old keys explicitly; `Counts`, `DeadLetters` and `ReplayDeadLetters` are the operator calls. Tests that need drivers live in the test-only module `internal/sqltest`. The root module stays standard-library only.
 
-A message can run more than once, so handlers must be safe to repeat. The memory transport loses everything when the process stops. `sqlqueue` and `FirstTime` protect changes in the same database; side effects outside it can still happen twice and exactly-once delivery is never promised. `Publish` is local and stores nothing. The proposed SQL queue design is ADR 0003.
+A message can run more than once, so handlers must be safe to repeat. The memory transport loses everything when the process stops. `sqlqueue` and `FirstTime` protect changes in the same database; side effects outside it can still happen twice and exactly-once delivery is never promised. `Publish` is local and stores nothing. The SQL queue design is ADR 0003.
 
 Run checks with `go test ./...`, `xdrun ci` and `xdrun test:postgres`.
 
 ## Know what it does not do
 
-- No published release includes `sqlqueue`; no broker adapters, relay to another broker, `LISTEN/NOTIFY`, queue pause, ordering key, CLI program or commands.
+- No broker adapters, relay to another broker, `LISTEN/NOTIFY`, queue pause, ordering key, CLI program or commands.
 - No exactly-once delivery; `FirstTime` recognises a repeated key only for changes in the same database.
 - A declared edge records what a registration or worker configuration wrote down; it does not prove that a function publishes or handles the message, or that a worker runs.
 
@@ -27,6 +27,6 @@ Run checks with `go test ./...`, `xdrun ci` and `xdrun test:postgres`.
 - [Home](https://concertalis.github.io/staffetta/): documentation home.
 - [Public contract ADR](https://concertalis.github.io/staffetta/adr/0001-public-contract/): accepted API and the decisions behind it.
 - [Transport and worker ADR](https://concertalis.github.io/staffetta/adr/0002-transport-and-worker/): queues, transport, worker and consumer edges.
-- [SQL queue and outbox ADR](https://concertalis.github.io/staffetta/adr/0003-sql-queue-and-outbox/): proposed SQL queue, outbox and processed keys.
+- [SQL queue and outbox ADR](https://concertalis.github.io/staffetta/adr/0003-sql-queue-and-outbox/): accepted SQL queue, outbox and processed keys.
 - [SQL queue guide](https://concertalis.github.io/staffetta/sql-queue/): setup, sending in a transaction, handlers that can run twice, cleanup and backend differences.
 - [Glossary](https://concertalis.github.io/staffetta/glossary/): terms used by the project.

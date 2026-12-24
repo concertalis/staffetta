@@ -19,7 +19,7 @@ Typed commands, queries and events with explicit contracts, bounded envelopes, q
 - Go 1.27 minimum. Verify every API against the installed toolchain before relying on it.
 - Do not push, tag or publish a release without the maintainer's explicit approval.
 - Public contracts consumed by other repos change only through an ADR in `docs/adr/`.
-- Never promise exactly-once delivery. A message can run more than once, so handlers must be safe to repeat. The memory transport loses everything when the process stops. The unreleased `sqlqueue` package gives a durable SQL queue, transactional outbox and `FirstTime` processed keys per consumer in the application's same database; side effects outside that database can still repeat.
+- Never promise exactly-once delivery. A message can run more than once, so handlers must be safe to repeat. The memory transport loses everything when the process stops. The `sqlqueue` package gives a durable SQL queue, transactional outbox and `FirstTime` processed keys per consumer in the application's same database; side effects outside that database can still repeat.
 - The root package and every subpackage import only the standard library. `memory` is process-local; `sqlqueue` takes the application's own `*sql.DB` and never imports a driver or Persistence. Tests that need drivers live in the test-only module `internal/sqltest`.
 - There is no CLI program or `cmd/` directory yet; the CLI stays unimplemented until it has a command.
 

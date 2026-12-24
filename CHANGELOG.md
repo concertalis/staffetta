@@ -6,16 +6,18 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
 ### Added
 
-- `sqlqueue`: an unreleased durable `Transport` and transactional outbox in the
+- `sqlqueue`: a durable `Transport` and transactional outbox in the
   application's SQLite or PostgreSQL database. `sqlqueue.New`, `Queue.In`,
   `Queue.Schema`, `Queue.CreateSchema`, `Queue.FirstTime`, `Queue.ForgetProcessed`,
   `Queue.Counts`, `Queue.DeadLetters` and `Queue.ReplayDeadLetters`; database
   clock for delays and leases, protected claims that never lose a message on
   cancellation, damaged rows dead-lettered as `invalid_envelope`, and schema
-  creation safe across concurrent starters (PostgreSQL advisory lock). It is not
-  in v0.1.0 and imports only the standard library.
+  creation safe across concurrent starters (PostgreSQL advisory lock). It
+  imports only the standard library.
 - The root `Publisher` interface. `Sender` and `NewSender` now take a
   `Publisher`, which lets `queue.In(tx)` send inside an application transaction.
 - Test-only module `internal/sqltest` requiring Persistence and its SQLite and
@@ -25,8 +27,8 @@ to [Semantic Versioning](https://semver.org/).
 - `xdrun test:postgres`, module-wide `vet`, `lint`, `test`, `build` and
   `security` scripts covering the root module and `internal/sqltest`, and a
   Linux `verify-postgres` CI job.
-- Proposed ADR 0003 (SQL queue and outbox), a proposed amendment to ADR 0002
-  for the `NewSender` parameter change, and the SQL queue guide.
+- ADR 0003 (SQL queue and outbox), Amendment 3 to ADR 0002 for the `NewSender`
+  parameter change, and the SQL queue guide.
 
 ### Changed
 

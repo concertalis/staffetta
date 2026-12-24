@@ -2,11 +2,12 @@
 
 ## Supported versions
 
-`v0.1.x` is supported.
+`v0.2.x` is supported.
 
 | Version | Supported |
 |---|---|
-| `v0.1.x` | Yes |
+| `v0.2.x` | Yes |
+| `v0.1.x` | No |
 
 ## Reporting a vulnerability
 

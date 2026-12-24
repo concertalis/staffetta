@@ -5,12 +5,11 @@ queues, an in-memory transport and a worker that can export its message graph.
 
 **Documentation:** <https://concertalis.github.io/staffetta/>
 
-> **Status: v0.1.0 released; `sqlqueue` unreleased.** Typed contracts, queues,
-> sending, the memory transport, `Bus.Process`, version upcasters, the worker,
-> descriptors and the transport conformance suite are in v0.1.0. On `master`
-> after v0.1.0, the unreleased `sqlqueue` package adds a durable SQL queue, a
-> transactional outbox and processed keys for SQLite and PostgreSQL. It is not
-> in the v0.1.0 release yet. There is no broker adapter, relay or CLI program.
+> **Status: v0.2.0.** Typed contracts, queues, sending, the memory transport,
+> `Bus.Process`, version upcasters, the worker, descriptors and the transport
+> conformance suite work today. New in v0.2.0, the `sqlqueue` package adds a
+> durable SQL queue, a transactional outbox and processed keys for SQLite and
+> PostgreSQL. There is no broker adapter, relay or CLI program.
 >
 > Until v1.0.0 a minor version may change the API. The
 > [changelog](CHANGELOG.md) records every change.
@@ -18,7 +17,7 @@ queues, an in-memory transport and a worker that can export its message graph.
 ## Install
 
 ```text
-go get github.com/concertalis/staffetta@v0.1.0
+go get github.com/concertalis/staffetta@v0.2.0
 ```
 
 Requires Go 1.27 or later. The root module and every published package import
@@ -76,7 +75,7 @@ return w.Run(ctx)
 
 - **A message can run more than once**, so handlers must be safe to repeat.
 - **The memory transport loses everything when the process stops.** The
-  unreleased `sqlqueue` package stores messages in the application's SQLite or
+  `sqlqueue` package stores messages in the application's SQLite or
   PostgreSQL database.
 - **`sqlqueue.FirstTime` records processed keys** in that same database, so a
   repeated delivery can skip a handler's changes. Side effects outside that
@@ -112,7 +111,7 @@ return w.Run(ctx)
 - **Conformance.** The importable `conformance` package runs the transport
   contract against any adapter, respects adapter capabilities and works with a
   synctest or real clock.
-- **SQL queue and outbox (unreleased after v0.1.0).** `sqlqueue` provides a
+- **SQL queue and outbox (since v0.2.0).** `sqlqueue` provides a
   durable `Transport` and transactional outbox in the application's own SQLite
   or PostgreSQL database, plus `FirstTime` processed keys, `ForgetProcessed`,
   counts, dead letters and explicit dead-letter replay. `Queue.In(tx)` sends
@@ -141,14 +140,13 @@ them; `xdrun test` also runs the SQL test module.
 
 The public contract and the transport and worker decisions are in
 [ADR 0001](docs/adr/0001-public-contract.md) and
-[ADR 0002](docs/adr/0002-transport-and-worker.md). The proposed SQL queue and
+[ADR 0002](docs/adr/0002-transport-and-worker.md). The SQL queue and
 outbox design is in [ADR 0003](docs/adr/0003-sql-queue-and-outbox.md) and
 [docs/sql-queue.md](docs/sql-queue.md).
 
 ## What it does not do
 
-- No published release includes `sqlqueue`; no broker adapters, relay to
-  another broker, `LISTEN/NOTIFY`, queue pause, ordering keys, CLI program or
+- No broker adapters, relay to another broker, `LISTEN/NOTIFY`, queue pause, ordering keys, CLI program or
   commands, or framework integration.
 - No exactly-once delivery: processed keys protect only changes in the same
   database, and side effects outside it can repeat.

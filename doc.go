@@ -4,7 +4,7 @@
 //
 // Bus.Process validates and decodes an envelope and runs its handler or
 // subscribers. The memory subpackage is a process-local Transport; sqlqueue
-// (unreleased after v0.1.0) is a durable transport and transactional outbox in
+// (since v0.2.0) is a durable transport and transactional outbox in
 // the application's SQLite or PostgreSQL database; worker runs deliveries with
 // leases, retries and dead letters; descriptor exports a declared message
 // topology; conformance checks a Transport adapter.

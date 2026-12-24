@@ -396,9 +396,9 @@ The scenario timings tolerate an adapter whose calls take 40 ms, so a correct
 adapter passes with a real clock as well as with `testing/synctest`.
 Deliberately broken transports are checked with both clocks.
 
-## Amendment 3 (Proposed, 2026-12-23): Sender takes a Publisher
+## Amendment 3 (Accepted, 2026-12-24): Sender takes a Publisher
 
-Amends section 9. [ADR 0003](0003-sql-queue-and-outbox.md) proposes that
+Amends section 9. [ADR 0003](0003-sql-queue-and-outbox.md) decides that
 `NewSender` takes a `Publisher` rather than a `Transport`:
 
 ```go
@@ -411,5 +411,4 @@ func NewSender(p Publisher, options EnvelopeOptions) (*Sender, error)
 ```
 
 Every `Transport` is a `Publisher`, so existing calls compile unchanged. It
-lets a sender send through a SQL queue inside an application transaction. This
-amendment is proposed with ADR 0003 and is not accepted yet.
+lets a sender send through a SQL queue inside an application transaction.

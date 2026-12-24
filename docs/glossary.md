@@ -54,12 +54,12 @@ protects changes in the same database only, not side effects outside it.
 
 ## SQL queue
 
-The unreleased `github.com/concertalis/staffetta/sqlqueue` package: a durable
+The `github.com/concertalis/staffetta/sqlqueue` package: a durable
 `Transport` and transactional outbox stored in the application's SQLite or
 PostgreSQL database, imported without a driver or Persistence. The database
 clock decides delays and leases; receivers poll at `PollInterval`; PostgreSQL
-claims skip locked rows with `FOR UPDATE SKIP LOCKED`. It is not in a release
-yet.
+claims skip locked rows with `FOR UPDATE SKIP LOCKED`. It
+is available since v0.2.0.
 
 ## Lease
 

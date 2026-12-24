@@ -1,8 +1,6 @@
 # SQL queue and outbox
 
-> **Not in a release yet.** The `sqlqueue` package is on `master` after v0.1.0 and is
-> not part of the v0.1.0 release. The design is [ADR 0003](adr/0003-sql-queue-and-outbox.md),
-> which stays **Proposed** until the maintainer accepts it.
+> Available since v0.2.0. The design is [ADR 0003](adr/0003-sql-queue-and-outbox.md).
 
 `github.com/concertalis/staffetta/sqlqueue` is a durable Staffetta transport and
 transactional outbox stored in the application's own SQLite or PostgreSQL

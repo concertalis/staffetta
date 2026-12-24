@@ -1,6 +1,6 @@
 # ADR 0003: A SQL queue and outbox
 
-- **Status:** Proposed
+- **Status:** Accepted on 2026-12-24
 - **Date:** 2026-12-23
 - **Deciders:** Phillarmonic Software
 - **Scope:** the `sqlqueue` package in `github.com/concertalis/staffetta/sqlqueue`, the `Publisher`
