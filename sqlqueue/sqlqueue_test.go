@@ -72,7 +72,7 @@ func TestDefaultsAndCapabilities(t *testing.T) {
 func TestSchemaNamesAndCopy(t *testing.T) {
 	t.Parallel()
 
-	identifier := regexp.MustCompile(`(?:CREATE TABLE IF NOT EXISTS|CREATE INDEX IF NOT EXISTS|PRIMARY KEY \()([a-z0-9_]+)`)
+	identifier := regexp.MustCompile(`CREATE (?:TABLE|INDEX) IF NOT EXISTS ([a-z0-9_]+)`)
 	for _, dialect := range []sqlqueue.Dialect{sqlqueue.SQLite, sqlqueue.PostgreSQL} {
 		longPrefix := "a" + strings.Repeat("b", 47)
 		queue, err := sqlqueue.New(new(sql.DB), dialect, sqlqueue.Options{TablePrefix: longPrefix})
@@ -80,15 +80,19 @@ func TestSchemaNamesAndCopy(t *testing.T) {
 			t.Fatalf("New: %v", err)
 		}
 		schema := queue.Schema()
-		if len(schema) != 5 {
-			t.Fatalf("dialect %d: Schema has %d statements, want 5", dialect, len(schema))
+		wantStatements := 5
+		if dialect == sqlqueue.SQLite {
+			wantStatements++
+		}
+		if len(schema) != wantStatements {
+			t.Fatalf("dialect %d: Schema has %d statements, want %d", dialect, len(schema), wantStatements)
 		}
 		joined := strings.Join(schema, "\n")
 		if !strings.Contains(joined, longPrefix+"messages") || !strings.Contains(joined, longPrefix+"processed") {
 			t.Errorf("dialect %d: schema does not use the prefix:\n%s", dialect, joined)
 		}
 		for _, match := range identifier.FindAllStringSubmatch(joined, -1) {
-			if name := match[1]; len(name) > 63 && name != "queue" && name != "id" && name != "consumer" && name != "key" {
+			if name := match[1]; len(name) > 63 {
 				t.Errorf("dialect %d: identifier %q is %d bytes, want at most 63", dialect, name, len(name))
 			}
 		}

@@ -14,6 +14,40 @@ import (
 	"github.com/concertalis/staffetta/worker"
 )
 
+func TestPostgresSerializableFirstTimeCommitsEffectOnce(t *testing.T) {
+	db := RequirePostgres(t)
+	queue, prefix := newQueue(t, db, sqlqueue.PostgreSQL)
+	ctx := t.Context()
+	effects := prefix + "effects"
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+effects+" (key TEXT PRIMARY KEY)"); err != nil {
+		t.Fatalf("create effects: %v", err)
+	}
+	runner, err := persistence.NewRunner(db, persistenceDialect(sqlqueue.PostgreSQL))
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	const key = "user:alice"
+	for _, wantFirst := range []bool{true, false} {
+		first, err := runner.RunValue(ctx, sql.TxOptions{Isolation: sql.LevelSerializable}, func(txCtx context.Context, tx *persistence.Tx) (bool, error) {
+			first, err := queue.FirstTime(txCtx, tx, "welcome-email", key)
+			if err != nil || !first {
+				return false, err
+			}
+			if _, err := tx.ExecContext(txCtx, "INSERT INTO "+effects+" (key) VALUES ($1)", key); err != nil {
+				return false, err
+			}
+			return true, nil
+		})
+		if err != nil || first != wantFirst {
+			t.Fatalf("serializable handler = %v, %v; want %v, nil", first, err, wantFirst)
+		}
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+effects+" WHERE key = $1", key).Scan(&count); err != nil || count != 1 {
+		t.Errorf("committed effects for %q = %d, %v; want 1", key, count, err)
+	}
+}
+
 // TestWorkerRetriesFirstTimeSerializationConflict shows that a serializable
 // FirstTime conflict can be handled by returning the error: the worker retries,
 // and the next attempt gets false.

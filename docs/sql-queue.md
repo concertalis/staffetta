@@ -48,6 +48,8 @@ index on `(queue, visible_at_us)` where `dead_at_us = 0`, a lease index on
 whole microseconds from the database's clock. Payloads are stored as bytes
 unchanged.
 
+SQLite also has a partial index for rows with a non-integer `visible_at_us`. Run `CreateSchema` on an existing SQLite queue, or apply the new index statement from `Schema()` in your migration, to keep damage checks indexed. `Receive` quarantines these rows and rows with negative attempts as `invalid_envelope` without incrementing their attempts.
+
 `Queue` implements `staffetta.Transport` and `staffetta.Publisher`, so it works
 with `worker.New` and passes the transport conformance suite.
 
@@ -280,7 +282,7 @@ builder.Register(create, func(ctx context.Context, message createUser) (struct{}
 		if !isFirst {
 			return false, nil // another transaction committed this key: change nothing
 		}
-		if _, execErr := tx.ExecContext(txCtx, "INSERT INTO effects (key) VALUES (?)", "user:"+message.Name); execErr != nil {
+		if _, execErr := tx.ExecContext(txCtx, "INSERT INTO effects (key) VALUES ($1)", "user:"+message.Name); execErr != nil {
 			return false, execErr
 		}
 		return true, nil

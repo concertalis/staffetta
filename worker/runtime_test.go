@@ -141,6 +141,65 @@ func TestWorkerShutdownLetsRunningHandlerFinishAndAck(t *testing.T) {
 	})
 }
 
+type claimAtShutdown struct {
+	staffetta.Transport
+	claimed chan struct{}
+}
+
+func (tr claimAtShutdown) Receive(ctx context.Context, queue string, lease time.Duration) (staffetta.Delivery, error) {
+	delivery, err := tr.Transport.Receive(ctx, queue, lease)
+	if err == nil {
+		close(tr.claimed)
+		<-ctx.Done()
+	}
+	return delivery, err
+}
+
+func TestWorkerShutdownRunsAlreadyClaimedJobOnItsOnlyAttempt(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		transport := memory.New(memory.Options{})
+		defer func() { _ = transport.Close() }()
+		publishJob(t, transport, "jobs", "claimed")
+		claimed := make(chan struct{})
+		runCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := 0
+		bus := jobBus(t, "jobs", func(ctx context.Context, input job) (jobResult, error) {
+			calls++
+			info, ok := staffetta.MessageInfoFrom(ctx)
+			if input.Label != "claimed" || !ok || info.Attempt != 1 {
+				t.Errorf("handler got job %q on attempt %d, want claimed job on attempt 1", input.Label, info.Attempt)
+			}
+			if runCtx.Err() != context.Canceled || ctx.Err() != nil {
+				t.Errorf("run context = %v, handler context = %v; want shutdown with a live handler", runCtx.Err(), ctx.Err())
+			}
+			return jobResult{OK: true}, nil
+		})
+		w, err := New("mail", bus, claimAtShutdown{Transport: transport, claimed: claimed}, Options{
+			Queues:          []string{"jobs"},
+			MaxAttempts:     1,
+			ShutdownTimeout: time.Second,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		done := startWorker(t, w, runCtx)
+		<-claimed
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+		if calls != 1 {
+			t.Errorf("handler calls = %d, want 1", calls)
+		}
+		if counts, err := transport.Counts("jobs"); err != nil || counts != (memory.Counts{}) {
+			t.Errorf("Counts = %+v, %v; want the claimed message acked", counts, err)
+		}
+	})
+}
+
 func TestWorkerShutdownStuckHandlerGivesBackAndErrors(t *testing.T) {
 	t.Parallel()
 

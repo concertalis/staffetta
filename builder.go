@@ -143,7 +143,7 @@ func (b *Builder) Register[M, R any](c Contract[M, R], h func(context.Context, M
 	if h != nil {
 		entry.handler = h
 		entry.invoke = func(ctx context.Context, message any) error {
-			typed, ok := message.(M)
+			typed, ok := typedMessage[M](message)
 			if !ok {
 				return errors.New("staffetta: handler message type mismatch")
 			}
@@ -171,7 +171,7 @@ func (b *Builder) Subscribe[M any](c EventContract[M], h func(context.Context, M
 	if h != nil {
 		entry.handler = h
 		entry.invoke = func(ctx context.Context, message any) error {
-			typed, ok := message.(M)
+			typed, ok := typedMessage[M](message)
 			if !ok {
 				return errors.New("staffetta: subscriber message type mismatch")
 			}

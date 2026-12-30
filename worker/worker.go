@@ -69,7 +69,9 @@ func (e *PanicError) Format(state fmt.State, _ rune) {
 
 // Options configures a Worker. Zero durations, limits and concurrency use the
 // documented defaults; negative values and a retry maximum below the base are
-// refused.
+// refused. Queue names, such as "jobs.mail_1", consist of dot-separated
+// segments that start with an ASCII lowercase letter and otherwise contain
+// only ASCII lowercase letters, digits or underscores.
 type Options struct {
 	Codec           staffetta.Codec
 	Observe         func(Observation)
@@ -107,11 +109,14 @@ type Worker struct {
 	started   atomic.Bool
 }
 
-// New validates the worker and its options.
+// New validates the worker and its options. The worker name, such as
+// "mail.worker_1", consists of dot-separated segments that start with an
+// ASCII lowercase letter and otherwise contain only ASCII lowercase letters,
+// digits or underscores.
 func New(name string, bus *staffetta.Bus, transport staffetta.Transport, options Options) (*Worker, error) {
 	var problems []error
 	if !validName(name) {
-		problems = append(problems, errors.New("worker: name must follow the message name grammar"))
+		problems = append(problems, errors.New(`worker: name must follow the message name grammar (for example "mail.worker_1")`))
 	}
 	if bus == nil {
 		problems = append(problems, errors.New("worker: nil bus"))
@@ -126,7 +131,7 @@ func New(name string, bus *staffetta.Bus, transport staffetta.Transport, options
 	seen := make(map[string]struct{}, len(queues))
 	for _, queue := range queues {
 		if !validName(queue) {
-			problems = append(problems, fmt.Errorf("worker: queue %q must follow the message name grammar", queue))
+			problems = append(problems, fmt.Errorf(`worker: queue %q must follow the message name grammar (for example "jobs.mail_1")`, queue))
 		}
 		if _, duplicate := seen[queue]; duplicate {
 			problems = append(problems, fmt.Errorf("worker: duplicate queue %q", queue))
@@ -291,11 +296,13 @@ var (
 // Run processes messages until ctx ends or the transport closes. A second Run
 // on the same worker is an error.
 //
-// When ctx ends, running handlers get ShutdownTimeout to finish. After that
-// their contexts are cancelled and their messages are given back, which adds
-// at most three seconds. Run returns nil when every handler has returned, an
-// error with the number of handlers that ignored their context, and ErrClosed
-// when the transport closed before the work was done.
+// When ctx ends, the worker stops receiving and drains running handlers,
+// including any delivery already claimed by a Receive that returns during
+// shutdown. Those handlers get ShutdownTimeout to finish. After that their
+// contexts are cancelled and their messages are given back, which adds at most
+// three seconds. Run returns nil when every handler has returned, an error
+// with the number of handlers that ignored their context, and ErrClosed when
+// the transport closed before the work was done.
 func (w *Worker) Run(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("worker: nil context")

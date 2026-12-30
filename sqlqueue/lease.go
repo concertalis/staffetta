@@ -10,8 +10,8 @@ import (
 	"github.com/concertalis/staffetta"
 )
 
-// Extend pushes a live lease's expiry out by d and returns the new expiry from
-// the database clock.
+// Extend replaces a live lease's expiry with the database time plus d and
+// returns it.
 func (q *Queue) Extend(ctx context.Context, lease staffetta.Lease, d time.Duration) (time.Time, error) {
 	if err := q.checkCall(ctx); err != nil {
 		return time.Time{}, err

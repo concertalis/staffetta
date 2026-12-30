@@ -3,6 +3,7 @@ package staffetta
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -40,8 +41,11 @@ func TestUpcastConvertsChainToHandler(t *testing.T) {
 	builder.Upcast("users.create", 1, upcastV1toV2)
 	builder.Upcast("users.create", 2, upcastV2toV3)
 	var got userV3
-	builder.Register(command, func(_ context.Context, input userV3) (commandResult, error) {
+	var info MessageInfo
+	var hasInfo bool
+	builder.Register(command, func(ctx context.Context, input userV3) (commandResult, error) {
 		got = input
+		info, hasInfo = MessageInfoFrom(ctx)
 		return commandResult{OK: true}, nil
 	})
 	bus, err := builder.Build()
@@ -58,6 +62,9 @@ func TestUpcastConvertsChainToHandler(t *testing.T) {
 	}
 	if got.FullName != "Alice" {
 		t.Errorf("v1 converted message = %+v", got)
+	}
+	if !hasInfo || info.ID != first.ID || info.Name != first.Name || info.Version != 1 {
+		t.Errorf("v1 MessageInfo = %+v, want the incoming %s v1 envelope %s", info, first.Name, first.ID)
 	}
 
 	second, err := NewEnvelope(Command[userV2, commandResult]("users.create", 2), userV2{FirstName: "Bob", LastName: "Brown"}, DefaultEnvelopeOptions())
@@ -117,6 +124,48 @@ func TestUpcastEventRunsEverySubscriber(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Errorf("subscriber calls = %d, want 2", calls)
+	}
+}
+
+func TestUpcastDeliversNilInterfaceMessage(t *testing.T) {
+	t.Parallel()
+
+	const name = "users.create"
+	builder := NewBuilder()
+	builder.Upcast(name, 1, func(input any) (fmt.Stringer, error) {
+		if input != nil {
+			t.Errorf("v1 input = %v, want nil", input)
+		}
+		var converted fmt.Stringer
+		return converted, nil
+	})
+	builder.Upcast(name, 2, func(input fmt.Stringer) (fmt.Stringer, error) {
+		if input != nil {
+			t.Errorf("v2 input = %v, want nil", input)
+		}
+		return input, nil
+	})
+	called := false
+	builder.Register(Command[fmt.Stringer, commandResult](name, 3), func(_ context.Context, input fmt.Stringer) (commandResult, error) {
+		called = true
+		if input != nil {
+			t.Errorf("handler input = %v, want nil", input)
+		}
+		return commandResult{}, nil
+	})
+	bus, err := builder.Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	envelope, err := NewEnvelope(Command[any, commandResult](name, 1), nil, EnvelopeOptions{})
+	if err != nil {
+		t.Fatalf("NewEnvelope: %v", err)
+	}
+	if err := bus.Process(t.Context(), envelope, nil); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if !called {
+		t.Error("handler did not run")
 	}
 }
 

@@ -364,7 +364,7 @@ func messageSourceSpan(source staffetta.Source) (SourceSpan, error) {
 	if source.File == "" {
 		return SourceSpan{}, nil
 	}
-	if source.Line > math.MaxUint32 {
+	if int64(source.Line) > math.MaxUint32 {
 		return SourceSpan{}, errors.New("source line overflows the graph span")
 	}
 	// #nosec G115 -- source.Line is checked against math.MaxUint32 above.

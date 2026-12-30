@@ -115,6 +115,10 @@ func TestNewValidatesAndDescriptorCopiesQueues(t *testing.T) {
 			}
 		})
 	}
+	if _, err := New("Bad", bus, transport, Options{Queues: []string{"Bad"}}); err == nil ||
+		!strings.Contains(err.Error(), "mail.worker_1") || !strings.Contains(err.Error(), "jobs.mail_1") {
+		t.Errorf("New invalid worker and queue names = %v, want examples of both", err)
+	}
 
 	w, err := New("mail", bus, transport, Options{Queues: []string{"jobs"}})
 	if err != nil {

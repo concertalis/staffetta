@@ -34,6 +34,16 @@ func decodeMessage[M any](payload []byte, codec Codec) (any, error) {
 	return message, nil
 }
 
+func typedMessage[M any](message any) (M, bool) {
+	if message == nil {
+		var zero M
+		// Only an interface zero value loses its type when boxed in any.
+		return zero, any(zero) == nil
+	}
+	typed, ok := message.(M)
+	return typed, ok
+}
+
 // Process validates and decodes an envelope and runs its one handler or every
 // subscriber. A command's result is discarded. An event is one message: if one
 // subscriber fails or panics the others still run, and a retry runs all of them

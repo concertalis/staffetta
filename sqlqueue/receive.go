@@ -14,6 +14,8 @@ import (
 
 const messageColumns = "id, name, version, correlation_id, causation_id, content_type, created_at_us, attempt, headers, trace_context, payload"
 
+const damagedVisibility = "dead_at_us = 0 AND typeof(visible_at_us) <> 'integer'"
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }
@@ -105,6 +107,7 @@ func (r *columnReader) stringMap(value any) map[string]string {
 // so its attempt is one more than the stored one.
 func decodeEnvelope(message rawMessage) (staffetta.Envelope, error) {
 	var read columnReader
+	attempt := read.integer(message.attempt)
 	envelope := staffetta.Envelope{
 		ID:            read.id(message.id),
 		Name:          read.text(message.name),
@@ -112,13 +115,13 @@ func decodeEnvelope(message rawMessage) (staffetta.Envelope, error) {
 		CorrelationID: read.id(message.correlationID),
 		CausationID:   read.id(message.causationID),
 		CreatedAt:     time.UnixMicro(read.integer(message.createdAtUS)).UTC(),
-		Attempt:       int(read.integer(message.attempt)) + 1,
+		Attempt:       int(attempt) + 1,
 		ContentType:   read.text(message.contentType),
 		Headers:       read.stringMap(message.headers),
 		TraceContext:  read.stringMap(message.traceContext),
 		Payload:       read.bytes(message.payload),
 	}
-	if read.damaged || envelope.Validate() != nil {
+	if read.damaged || attempt < 0 || envelope.Validate() != nil {
 		return staffetta.Envelope{}, errDamagedMessage
 	}
 	return envelope, nil
@@ -169,12 +172,19 @@ func (q *Queue) Receive(ctx context.Context, queue string, lease time.Duration) 
 
 func (q *Queue) hasReady(callCtx, callerCtx context.Context, queue string) (bool, error) {
 	query := fmt.Sprintf(
-		"SELECT 1 FROM %s WHERE queue = ? AND dead_at_us = 0 AND visible_at_us <= %s LIMIT 1",
+		"SELECT 1 FROM %s WHERE queue = ? AND dead_at_us = 0 AND visible_at_us <= %s",
 		q.messagesTable(), q.nowExpr(),
 	)
+	args := []any{queue}
+	if q.dialect == SQLite {
+		// Keep the ready time range and the damage check on separate indexes.
+		query += fmt.Sprintf(" UNION ALL SELECT 1 FROM %s WHERE queue = ? AND %s", q.messagesTable(), damagedVisibility)
+		args = append(args, queue)
+	}
+	query += " LIMIT 1"
 	var one int
 	err := q.statement(callCtx, func(db Querier) error {
-		return db.QueryRowContext(callCtx, q.bind(query), queue).Scan(&one)
+		return db.QueryRowContext(callCtx, q.bind(query), args...).Scan(&one)
 	})
 	switch {
 	case err == nil:
@@ -319,6 +329,19 @@ func (q *Queue) beginClaim(callCtx context.Context, conn *sql.Conn) error {
 }
 
 func (q *Queue) claimRow(ctx context.Context, conn *sql.Conn, queue string, lease time.Duration) (staffetta.Delivery, claimOutcome, error) {
+	if q.dialect == SQLite {
+		// Malformed timestamps may never sort into the ready range.
+		// #nosec G201 -- The table name uses a validated prefix and the predicate is constant.
+		query := fmt.Sprintf("SELECT id FROM %s WHERE queue = ? AND %s LIMIT 1", q.messagesTable(), damagedVisibility)
+		var id any
+		err := conn.QueryRowContext(ctx, query, queue).Scan(&id)
+		switch {
+		case err == nil:
+			return q.quarantine(ctx, conn, queue, id)
+		case !errors.Is(err, sql.ErrNoRows):
+			return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: find damaged visibility: %w", err)
+		}
+	}
 	selectQuery := fmt.Sprintf(
 		"SELECT %s FROM %s WHERE queue = ? AND dead_at_us = 0 AND visible_at_us <= %s ORDER BY visible_at_us, id LIMIT 1",
 		messageColumns, q.messagesTable(), q.nowExpr(),
@@ -336,14 +359,7 @@ func (q *Queue) claimRow(ctx context.Context, conn *sql.Conn, queue string, leas
 	// Both updates name the row by its stored ID, which need not be readable.
 	envelope, err := decodeEnvelope(message)
 	if err != nil {
-		query := fmt.Sprintf(
-			"UPDATE %s SET dead_at_us = %s, dead_reason = ?, lease_token = '' WHERE queue = ? AND id = ? AND dead_at_us = 0",
-			q.messagesTable(), q.nowExpr(),
-		)
-		if err := updateOneRow(ctx, conn, q.bind(query), string(staffetta.ReasonInvalidEnvelope), queue, message.id); err != nil {
-			return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: dead-letter damaged message: %w", err)
-		}
-		return staffetta.Delivery{}, claimDamaged, nil
+		return q.quarantine(ctx, conn, queue, message.id)
 	}
 	token := uuid.New().String()
 	query := fmt.Sprintf(
@@ -358,6 +374,17 @@ func (q *Queue) claimRow(ctx context.Context, conn *sql.Conn, queue string, leas
 		Lease:    staffetta.Lease{Token: token},
 		Envelope: envelope,
 	}, claimDelivered, nil
+}
+
+func (q *Queue) quarantine(ctx context.Context, conn *sql.Conn, queue string, id any) (staffetta.Delivery, claimOutcome, error) {
+	query := fmt.Sprintf(
+		"UPDATE %s SET dead_at_us = %s, dead_reason = ?, lease_token = '' WHERE queue = ? AND id = ? AND dead_at_us = 0",
+		q.messagesTable(), q.nowExpr(),
+	)
+	if err := updateOneRow(ctx, conn, q.bind(query), string(staffetta.ReasonInvalidEnvelope), queue, id); err != nil {
+		return staffetta.Delivery{}, claimNothing, fmt.Errorf("sqlqueue: dead-letter damaged message: %w", err)
+	}
+	return staffetta.Delivery{}, claimDamaged, nil
 }
 
 // updateOneRow fails unless the statement changed exactly one row. A claim

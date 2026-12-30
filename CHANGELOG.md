@@ -6,6 +6,26 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-30
+
+### Fixed
+
+- `Bus.Publish` now reports a permanent failure only when every failed subscriber does. A queued handler that returns a mix of temporary and permanent subscriber failures can now retry instead of going straight to dead letters. A retry may run subscribers that already succeeded.
+- SQL queues quarantine negative stored attempts and non-integer SQLite visibility times as `invalid_envelope` without consuming an attempt. Apply the updated schema to keep SQLite damage checks indexed.
+- Memory receivers wake when a lease is shortened. `Extend` replaces the expiry with the transport's current time plus the requested duration, and conformance checks that an already waiting receiver sees the new expiry.
+- `descriptor` and the SQL test suite compile for `linux/386`. CI now checks that target.
+- `Bus.Process` delivers a decoded nil interface to handlers and subscribers, including through an upcast chain.
+- The PostgreSQL serializable handler example now uses a PostgreSQL placeholder. Worker and queue name errors include valid examples.
+
+### Changed
+
+- Workers finish jobs already claimed when shutdown began, including jobs with only one allowed attempt. These jobs run within the shutdown grace period.
+- The examples guide distinguishes the root module's examples from those in the separate SQL test module.
+
+### Added
+
+- Regression coverage for trace-context isolation across deliveries and preservation of the incoming wire identity after an upcast.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

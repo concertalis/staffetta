@@ -43,9 +43,9 @@ func (b *Bus) Dispatch[M, R any](ctx context.Context, c Contract[M, R], message 
 
 // Publish calls every subscriber in registration order in the caller's
 // goroutine. It is local and stores nothing. One failure does not stop the
-// others and all errors are joined; cancellation stops before the next
-// subscriber and includes the context error. A cancellation after the last
-// subscriber is not an error, because every subscriber ran.
+// others and the joined error is permanent only if every failure is
+// permanent. Cancellation stops before the next subscriber and includes the
+// context error. Cancellation after the last subscriber is not an error.
 func (b *Bus) Publish[M any](ctx context.Context, c EventContract[M], message M) error {
 	if ctx == nil {
 		return errors.New("staffetta: nil context")
@@ -83,7 +83,7 @@ func (b *Bus) Publish[M any](ctx context.Context, c EventContract[M], message M)
 		}
 	}
 	if len(joined) > 0 {
-		return errors.Join(joined...)
+		return &subscriberErrors{failures: joined}
 	}
 	return nil
 }
