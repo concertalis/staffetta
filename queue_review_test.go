@@ -82,9 +82,14 @@ func TestEventIsPermanentOnlyWhenEveryFailureIs(t *testing.T) {
 			subscribers = append(subscribers, fail(failure))
 		}
 		bus, envelope := reviewEventBus(t, subscribers...)
-		err := bus.Process(t.Context(), envelope, nil)
-		if got := IsPermanent(err); got != testCase.want {
-			t.Errorf("%s: IsPermanent = %v, want %v", name, got, testCase.want)
+		event := Event[reviewJob]("review.done", 1).OnQueue("reviews")
+		for operation, err := range map[string]error{
+			"Publish": bus.Publish(t.Context(), event, reviewJob{}),
+			"Process": bus.Process(t.Context(), envelope, nil),
+		} {
+			if got := IsPermanent(err); got != testCase.want {
+				t.Errorf("%s/%s: IsPermanent = %v, want %v", name, operation, got, testCase.want)
+			}
 		}
 	}
 }

@@ -239,7 +239,7 @@ func (t *Transport) Receive(ctx context.Context, queue string, lease time.Durati
 	}
 }
 
-// Extend pushes a live lease's expiry out by d and returns the new expiry.
+// Extend replaces a live lease's expiry with now plus d and returns it.
 func (t *Transport) Extend(ctx context.Context, lease staffetta.Lease, d time.Duration) (time.Time, error) {
 	if d <= 0 {
 		return time.Time{}, errors.New("memory: lease extension must be positive")
@@ -253,8 +253,13 @@ func (t *Transport) Extend(ctx context.Context, lease staffetta.Lease, d time.Du
 	if err != nil {
 		return time.Time{}, err
 	}
-	message.leaseExpires = t.now().Add(d)
-	return message.leaseExpires, nil
+	previous := message.leaseExpires
+	expires := t.now().Add(d)
+	message.leaseExpires = expires
+	if expires.Before(previous) {
+		t.broadcastLocked()
+	}
+	return expires, nil
 }
 
 // Ack removes a message that a live lease holds.

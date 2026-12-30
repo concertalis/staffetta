@@ -22,7 +22,7 @@ func buildSchema(dialect Dialect, prefix string) []string {
 	leaseIndex := prefix + "messages_lease"
 	processed := prefix + "processed"
 	processedIndex := prefix + "processed_time"
-	return []string{
+	schema := []string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
   queue TEXT NOT NULL,
   id TEXT NOT NULL,
@@ -52,6 +52,11 @@ func buildSchema(dialect Dialect, prefix string) []string {
 )`, processed, integer),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (processed_at_us)`, processedIndex, processed),
 	}
+	if dialect == SQLite {
+		schema = append(schema, fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (queue) WHERE %s",
+			prefix+"messages_bad_ts", messages, damagedVisibility))
+	}
+	return schema
 }
 
 func (q *Queue) messagesTable() string {

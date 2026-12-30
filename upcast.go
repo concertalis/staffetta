@@ -35,7 +35,7 @@ func (b *Builder) Upcast[From, To any](name string, fromVersion int, fn func(Fro
 	}
 	if fn != nil {
 		entry.convert = func(message any) (any, error) {
-			typed, ok := message.(From)
+			typed, ok := typedMessage[From](message)
 			if !ok {
 				return nil, errors.New("staffetta: upcast message type mismatch")
 			}

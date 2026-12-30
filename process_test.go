@@ -53,6 +53,49 @@ func TestProcessCommandRunsHandlerWithMessageInfo(t *testing.T) {
 	}
 }
 
+func TestProcessDeliversNilInterfaceMessages(t *testing.T) {
+	t.Parallel()
+
+	command := Command[any, commandResult]("users.create", 1)
+	event := Event[any]("users.changed", 1)
+	builder := NewBuilder()
+	var commands, events int
+	builder.Register(command, func(_ context.Context, input any) (commandResult, error) {
+		commands++
+		if input != nil {
+			t.Errorf("command input = %v, want nil", input)
+		}
+		return commandResult{}, nil
+	})
+	builder.Subscribe(event, func(_ context.Context, input any) error {
+		events++
+		if input != nil {
+			t.Errorf("event input = %v, want nil", input)
+		}
+		return nil
+	})
+	bus, err := builder.Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	cmd, err := NewEnvelope(command, nil, EnvelopeOptions{})
+	if err != nil {
+		t.Fatalf("NewEnvelope: %v", err)
+	}
+	evt, err := NewEventEnvelope(event, nil, EnvelopeOptions{})
+	if err != nil {
+		t.Fatalf("NewEventEnvelope: %v", err)
+	}
+	for _, envelope := range []Envelope{cmd, evt} {
+		if err := bus.Process(t.Context(), envelope, nil); err != nil {
+			t.Errorf("Process %s: %v", envelope.Name, err)
+		}
+	}
+	if commands != 1 || events != 1 {
+		t.Errorf("calls = %d commands, %d events; want one each", commands, events)
+	}
+}
+
 func TestProcessHandlerErrorStaysReachable(t *testing.T) {
 	t.Parallel()
 

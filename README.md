@@ -5,9 +5,9 @@ queues, an in-memory transport and a worker that can export its message graph.
 
 **Documentation:** <https://concertalis.github.io/staffetta/>
 
-> **Status: v0.2.0.** Typed contracts, queues, sending, the memory transport,
+> **Status: v0.2.1.** Typed contracts, queues, sending, the memory transport,
 > `Bus.Process`, version upcasters, the worker, descriptors and the transport
-> conformance suite work today. New in v0.2.0, the `sqlqueue` package adds a
+> conformance suite work today. Since v0.2.0, the `sqlqueue` package adds a
 > durable SQL queue, a transactional outbox and processed keys for SQLite and
 > PostgreSQL. There is no broker adapter, relay or CLI program.
 >
@@ -17,7 +17,7 @@ queues, an in-memory transport and a worker that can export its message graph.
 ## Install
 
 ```text
-go get github.com/concertalis/staffetta@v0.2.0
+go get github.com/concertalis/staffetta@v0.2.1
 ```
 
 Requires Go 1.27 or later. The root module and every published package import
@@ -129,14 +129,7 @@ return w.Run(ctx)
 
 ## Examples
 
-Checked runnable examples live beside the packages they show: `example_test.go`
-for dispatch, publish, sending, `Permanent`, `MessageInfoFrom` and
-`Bus.Process`; `worker/example_test.go` for running a worker, a retry and a
-dead-letter replay; `memory/example_test.go` for listing, counting and
-replaying dead letters; `descriptor/example_test.go` for descriptor export;
-and `internal/sqltest/example_test.go` for sending in a transaction and
-`FirstTime` (that module is test-only and needs a driver). `go test ./...` runs
-them; `xdrun test` also runs the SQL test module.
+From the repository root, `go test ./...` runs the examples for the bus, sender, worker, memory transport and descriptor export. The transaction and `FirstTime` examples live in the separate `internal/sqltest` module; run them with `(cd internal/sqltest && go test ./...)`. `xdrun test` covers both modules.
 
 The public contract and the transport and worker decisions are in
 [ADR 0001](docs/adr/0001-public-contract.md) and

@@ -3,9 +3,9 @@
 Typed commands, queries and events with explicit contracts, bounded envelopes,
 queues, an in-memory transport and a worker that can export its message graph.
 
-> **Status: v0.2.0.** Typed contracts, queues, sending, the memory transport,
+> **Status: v0.2.1.** Typed contracts, queues, sending, the memory transport,
 > `Bus.Process`, version upcasters, the worker, descriptors and the transport
-> conformance suite work today. New in v0.2.0, the `sqlqueue` package adds a
+> conformance suite work today. Since v0.2.0, the `sqlqueue` package adds a
 > durable SQL queue, a transactional outbox and processed keys for SQLite and
 > PostgreSQL. There is no broker adapter, relay or CLI program.
 >
@@ -16,7 +16,7 @@ queues, an in-memory transport and a worker that can export its message graph.
 Install the module with Go 1.27 or later:
 
 ```text
-go get github.com/concertalis/staffetta@v0.2.0
+go get github.com/concertalis/staffetta@v0.2.1
 ```
 
 The accepted public API is in [ADR 0001](adr/0001-public-contract.md); queues,
@@ -126,10 +126,7 @@ return w.Run(ctx)
   `symbol` nodes with `handles`, `accepts`, `returns`, `publishes` and
   `consumes` edges. Worker and queue names appear only in consume evidence.
 
-Checked runnable examples live in `example_test.go`, `worker/example_test.go`,
-`memory/example_test.go`, `descriptor/example_test.go` and
-`internal/sqltest/example_test.go` (test-only, needs a driver); `go test ./...`
-runs them and `xdrun test` also runs the SQL test module.
+From the repository root, `go test ./...` runs the examples for the bus, sender, worker, memory transport and descriptor export. The transaction and `FirstTime` examples live in the separate `internal/sqltest` module; run them with `(cd internal/sqltest && go test ./...)`. `xdrun test` covers both modules.
 
 ## What it does not do
 

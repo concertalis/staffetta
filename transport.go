@@ -45,7 +45,7 @@ type Delivery struct {
 // Capabilities describes what a transport adapter supports.
 //
 // Durable reports whether messages survive when the process stops.
-// LeaseExtension reports whether Extend can push out a live lease.
+// LeaseExtension reports whether Extend can change the expiry of a live lease.
 // DelayedDelivery covers only a positive delay passed to Publish. When it is
 // false, Publish with a delay above zero must return an error and the sender
 // refuses a delayed send. Retry must support a positive delay in every
@@ -77,6 +77,9 @@ type Publisher interface {
 type Transport interface {
 	Publish(ctx context.Context, queue string, e Envelope, delay time.Duration) error
 	Receive(ctx context.Context, queue string, lease time.Duration) (Delivery, error)
+	// Extend replaces a live lease's expiry with now plus d, using the
+	// transport's clock, and returns the new expiry. A shorter lease must
+	// become available at the new expiry even to receivers already waiting.
 	Extend(ctx context.Context, l Lease, d time.Duration) (time.Time, error)
 	Ack(ctx context.Context, l Lease) error
 	Retry(ctx context.Context, l Lease, delay time.Duration) error

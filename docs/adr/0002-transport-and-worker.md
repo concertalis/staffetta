@@ -76,6 +76,8 @@ still uses up an attempt. When a lease ends without `Ack`, `Retry` or
 token; an old or expired token returns `ErrLeaseLost` and changes nothing, so a
 late `Ack` cannot remove a message another worker now holds.
 
+`Extend` replaces a live lease's expiry with the transport's current time plus the requested duration, and returns that expiry. The new expiry can be earlier than the old one. Waiting receivers must see the message become ready at the new expiry.
+
 `Capabilities` has `Durable`, `LeaseExtension`, `DelayedDelivery` and
 `MaxPayloadBytes`. The worker uses `LeaseExtension`, the sender uses
 `DelayedDelivery` and `MaxPayloadBytes`, and the conformance suite uses the
@@ -131,7 +133,7 @@ adapters may grow into:
 
 `conformance` is an importable package that runs the same scenarios against
 any `Transport`: redelivery after a lease ends, stale leases, attempt
-counting, unchanged message contents, extended leases, repeated IDs, delay,
+counting, unchanged message contents, lengthened and shortened leases, repeated IDs, delay,
 dead letters, cancellation, closing and concurrent receivers.
 `conformance.Run(t, newTransport, timeControl)` takes the time control as a
 parameter. The memory tests pass a synctest time control; a later adapter with
@@ -139,6 +141,8 @@ real clocks passes the real time control. Tests with deliberately broken
 transports show that the suite fails them.
 
 ### 5. Processing an envelope on the bus
+
+A decoded nil interface is passed to the handler or subscriber as nil. Upcasters can accept and return nil interfaces as well.
 
 `Bus.Process(ctx, envelope, codec) error` decodes an envelope and runs its
 handler or subscribers. `Register` and `Subscribe` store typed closures that
@@ -236,18 +240,9 @@ taken, the lease is no longer renewed, and the message can then run again
 while the first handler is still running. Applications must handle that
 duplicate.
 
-On `Run`'s context cancellation the worker takes no new messages and lets
-running handlers finish; their contexts are not cancelled yet and their
-`Ack` still works. After `ShutdownTimeout` the worker cancels them and waits up
-to one second for them to return. A handler that still succeeds is
-acknowledged; any other message is given back for delivery at once. Each
-transport call then has one second, so a forced stop adds at most three
-seconds. `Run` returns nil when every handler has returned; if a handler
-ignores its context, `Run` returns an error saying how many are still running
-and does not hang. If the transport closes before the work is done, `Run`
-returns `ErrClosed`. A second `Run` is an error. A failed transport
-call waits with the same growing backoff before retrying; a closed transport
-returns `ErrClosed`.
+When `Run`'s context is cancelled, the worker stops receiving and lets running handlers finish. If an in-flight `Receive` returns a job that was already claimed, the worker still runs it in the same shutdown grace period. Giving it back would spend an attempt without running the handler. Handler contexts are still live during the grace period, and `Ack` still works.
+
+After `ShutdownTimeout` the worker cancels handlers and waits up to one second for them to return. A handler that still succeeds is acknowledged; any other message is given back for delivery at once. Each transport call then has one second, so a forced stop adds at most three seconds. `Run` returns nil when every handler has returned. If a handler ignores its context, `Run` returns an error saying how many are still running. A second `Run` is an error. A failed transport call waits with the same growing backoff before retrying. If the transport closes before the work is done, `Run` returns `ErrClosed`.
 
 `Observe` is optional and receives `Observation` values with message ID,
 name, version, queue, attempt, duration, outcome, dead-letter reason and

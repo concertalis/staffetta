@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -112,6 +113,52 @@ func TestSQLiteWrongColumnTypeDoesNotBlock(t *testing.T) {
 	wantCounts(t, queue, sqlqueue.Counts{Dead: 3})
 }
 
+func TestSQLiteDamagedVisibilityIsDeadLettered(t *testing.T) {
+	db := OpenSQLite(t, SQLitePath(t))
+	for name, value := range map[string]any{
+		"text": "invalid time",
+		"real": 4e15 + 0.5,
+		"blob": []byte{0xff},
+	} {
+		t.Run(name, func(t *testing.T) {
+			queue, prefix := newQueue(t, db, sqlqueue.SQLite)
+			id := uuid.New()
+			insertStoredRow(t, db, sqlqueue.SQLite, prefix, storedRow{id: id.String(), version: 1, headers: "null"})
+			if _, err := db.ExecContext(t.Context(), "UPDATE "+prefix+"messages SET visible_at_us = ?", value); err != nil {
+				t.Fatalf("damage visibility: %v", err)
+			}
+			wantDamagedDeadLetter(t, queue, id, 0)
+		})
+	}
+}
+
+func TestNegativeStoredAttemptIsDeadLettered(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, dialect sqlqueue.Dialect) {
+		queue, prefix := newQueue(t, db, dialect)
+		id := uuid.New()
+		insertStoredRow(t, db, dialect, prefix, storedRow{id: id.String(), version: 1, headers: "null"})
+		if _, err := db.ExecContext(t.Context(), "UPDATE "+prefix+"messages SET attempt = -1"); err != nil {
+			t.Fatalf("damage attempt: %v", err)
+		}
+		wantDamagedDeadLetter(t, queue, id, -1)
+	})
+}
+
+func wantDamagedDeadLetter(t *testing.T, queue *sqlqueue.Queue, id uuid.UUID, attempt int) {
+	t.Helper()
+	if _, err := receiveWithin(t, queue, 300*time.Millisecond, time.Minute); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Receive error = %v, want deadline exceeded", err)
+	}
+	wantCounts(t, queue, sqlqueue.Counts{Dead: 1})
+	letters, err := queue.DeadLetters(t.Context(), queueName, 10)
+	if err != nil {
+		t.Fatalf("DeadLetters: %v", err)
+	}
+	if len(letters) != 1 || letters[0].ID != id || letters[0].Reason != staffetta.ReasonInvalidEnvelope || letters[0].Attempt != attempt {
+		t.Errorf("DeadLetters = %+v, want message %s as invalid_envelope with unchanged attempt %d", letters, id, attempt)
+	}
+}
+
 func TestDeadLettersLimitSkipsUnreadableRows(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, dialect sqlqueue.Dialect) {
 		queue, prefix := newQueue(t, db, dialect)
@@ -199,11 +246,15 @@ func TestRefusedTextLeavesTransactionUsable(t *testing.T) {
 }
 
 func TestLargeVersionAndAttemptAreStored(t *testing.T) {
+	large := int64(3_000_000_000)
+	if large >= math.MaxInt {
+		t.Skip("requires an int that can hold 3 billion plus one")
+	}
 	forEachDialect(t, func(t *testing.T, db *sql.DB, dialect sqlqueue.Dialect) {
 		queue, _ := newQueue(t, db, dialect)
 		envelope := testEnvelope(uuid.New(), "{}")
-		envelope.Version = 3_000_000_000
-		envelope.Attempt = 3_000_000_000
+		envelope.Version = int(large)
+		envelope.Attempt = int(large)
 		if err := queue.Publish(context.Background(), queueName, envelope, 0); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}

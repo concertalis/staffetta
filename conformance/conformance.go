@@ -116,6 +116,7 @@ func Run(t *testing.T, factory Factory, timeControl TimeControl) {
 		{testRetryAndAttempts, "retry and attempts"},
 		{testContents, "message contents"},
 		{testExtend, "extended lease"},
+		{testShortenLease, "shortened lease wakes receiver"},
 		{testDuplicateID, "repeated message ID"},
 		{testDelay, "delayed delivery"},
 		{testDeadLetters, "dead letters"},
@@ -426,6 +427,9 @@ func testContents(t *testing.T, tr staffetta.Transport, _ TimeControl) {
 	if first.Envelope.Headers != nil {
 		first.Envelope.Headers["tenant"] = "changed"
 	}
+	if first.Envelope.TraceContext != nil {
+		first.Envelope.TraceContext["traceparent"] = "changed"
+	}
 	if err := tr.Retry(context.Background(), first.Lease, 0); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
@@ -471,6 +475,46 @@ func testExtend(t *testing.T, tr staffetta.Transport, _ TimeControl) {
 	expectTimeout(t, tr)
 	if err := tr.Ack(context.Background(), delivery.Lease); err != nil {
 		t.Errorf("Ack inside the extended lease = %v", err)
+	}
+}
+
+func testShortenLease(t *testing.T, tr staffetta.Transport, tc TimeControl) {
+	if !tr.Capabilities().LeaseExtension {
+		t.Skip("the transport cannot extend a lease")
+	}
+	id := uuid.New()
+	publish(t, tr, id, 0)
+	first := receive(t, tr, longWait)
+
+	ctx, cancel := context.WithTimeout(t.Context(), longWait/2)
+	defer cancel()
+	type result struct {
+		err error
+		at  time.Time
+		staffetta.Delivery
+	}
+	results := make(chan result, 1)
+	go func() {
+		delivery, err := tr.Receive(ctx, queue, longWait)
+		results <- result{at: time.Now(), Delivery: delivery, err: err}
+	}()
+	tc.Wait()
+	before := time.Now()
+	if _, err := tr.Extend(t.Context(), first.Lease, delayDuration); err != nil {
+		t.Fatalf("shorten lease: %v", err)
+	}
+	got := <-results
+	if got.err != nil {
+		t.Fatalf("waiting Receive did not see the shortened lease: %v", got.err)
+	}
+	if got.at.Sub(before) < delayDuration-shortWait {
+		t.Error("redelivery came before the shortened lease expired")
+	}
+	if got.Envelope.ID != id || got.Envelope.Attempt != 2 || got.Lease == first.Lease {
+		t.Errorf("redelivery = %+v, want the same message on attempt 2 with a new lease", got.Delivery)
+	}
+	if err := tr.Ack(t.Context(), got.Lease); err != nil {
+		t.Errorf("Ack: %v", err)
 	}
 }
 
